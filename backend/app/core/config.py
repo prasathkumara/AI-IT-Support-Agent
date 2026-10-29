@@ -81,6 +81,35 @@ class Settings(BaseSettings):
     # MongoDB Atlas vector index dimension.
     embedding_dimension: int = 384
 
+    # --- Email notifications (SMTP) --- used to email ticket requesters -------
+    # NEW CONCEPT: SMTP settings.
+    #   To send an email, our app connects to a mail SERVER (the "SMTP host")
+    #   and logs in, then hands over the message. These five values are that
+    #   login + where replies/messages come FROM. For Gmail, smtp_host is
+    #   "smtp.gmail.com", smtp_port is 587, and smtp_password must be a Google
+    #   "App Password" (not your normal account password).
+    #
+    #   If smtp_host is left empty, the app treats email as DISABLED and simply
+    #   skips sending (handy for local dev where you don't want real emails).
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    # The address recipients see in the "From" field. Defaults to smtp_user if
+    # left blank (handled in the sender). Example: "it-support@yourcompany.com".
+    smtp_from: str = ""
+
+    # Where NEW-TICKET alerts are sent. When an employee raises a ticket, we
+    # email THIS address (the IT admin inbox) so the team knows to act. For now
+    # there is a single admin address; later this could be a per-team mailbox.
+    support_admin_email: str = ""
+
+    @property
+    def email_enabled(self) -> bool:
+        """True only when a mail host is configured, so callers can skip
+        sending (and avoid errors) when email isn't set up yet."""
+        return bool(self.smtp_host.strip())
+
 
 @lru_cache
 def get_settings() -> Settings:

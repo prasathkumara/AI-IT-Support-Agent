@@ -41,6 +41,12 @@ dependencies = [
     # Anthropic has no embeddings API, so we use this local model behind a
     # config-selected provider abstraction (Requirement 9.5) and can swap it later.
     "sentence-transformers",
+    # Phase 2 (RAG): reads text out of uploaded .docx files on the server.
+    # NOTE: the pip package is "python-docx" but you import it as "docx".
+    # The /knowledge/upload route (knowledge.py) does `import docx`, so this
+    # MUST be declared here or a fresh `.venv` will fail with
+    # "ModuleNotFoundError: No module named 'docx'".
+    "python-docx",
 ]
 
 # Optional dependencies â€” installed only when explicitly requested (e.g. for tests).

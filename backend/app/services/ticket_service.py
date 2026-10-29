@@ -6,8 +6,30 @@ logic here means the AI chat escalation flow, a background job, or a test could
 all create tickets the same way.
 """
 
+from app.core.config import get_settings
+from app.integrations.email import send_email
+from app.integrations.email import templates as email_templates
 from app.models.ticket import Ticket, TicketCategory, TicketPriority
 from app.repositories import ticket_repository
+
+
+def _notify(ticket: Ticket, build: "callable") -> None:
+    """Send one ticket notification email — best-effort, never raises.
+
+    `build` is one of the functions in email.templates (e.g. ticket_created).
+    We call it to get (subject, body), then hand that to send_email. Any failure
+    is already swallowed inside send_email, so a broken mail server can NEVER
+    stop a ticket from being created/updated. We also guard against a missing
+    requester email just in case.
+
+    NEW CONCEPT: passing a function as an argument.
+        `build` is a function we RECEIVE and then CALL. This lets the three
+        call sites below share one helper while each supplies its own template.
+    """
+    if not ticket.requester_email:
+        return
+    subject, body = build(ticket)
+    send_email(ticket.requester_email, subject, body)
 
 
 def create_ticket(
@@ -32,7 +54,17 @@ def create_ticket(
         category=category,
         priority=priority,
     )
-    return ticket_repository.create(ticket)
+    created = ticket_repository.create(ticket)
+    # Notify the IT ADMIN that a new ticket arrived (best-effort). The alert is
+    # sent to SUPPORT_ADMIN_EMAIL, FROM our system address, with Reply-To set to
+    # the employee so the admin can reply straight to them. If the admin address
+    # or SMTP isn't configured, this quietly does nothing - the ticket is still
+    # safely saved above.
+    admin_email = get_settings().support_admin_email
+    if admin_email:
+        subject, body = email_templates.ticket_created_admin_alert(created)
+        send_email(admin_email, subject, body, reply_to=created.requester_email or None)
+    return created
 
 
 def get_ticket(ticket_id: str) -> Ticket | None:
@@ -83,7 +115,11 @@ def assign_ticket(
     if ticket.status == TicketStatus.OPEN:
         patch["status"] = TicketStatus.IN_PROGRESS.value
 
-    return ticket_repository.update(ticket_id, patch)
+    updated = ticket_repository.update(ticket_id, patch)
+    # Let the requester know someone is now on it (only if the update succeeded).
+    if updated is not None:
+        _notify(updated, email_templates.ticket_assigned)
+    return updated
 
 
 def resolve_ticket(
@@ -112,7 +148,11 @@ def resolve_ticket(
         patch["assignee_name"] = resolver_name
         patch["assignee_email"] = resolver_email
 
-    return ticket_repository.update(ticket_id, patch)
+    updated = ticket_repository.update(ticket_id, patch)
+    # Tell the requester their issue is resolved (only if the update succeeded).
+    if updated is not None:
+        _notify(updated, email_templates.ticket_resolved)
+    return updated
 
 
 def set_status(ticket_id: str, new_status: TicketStatus) -> Ticket | None:
@@ -132,6 +172,11 @@ def set_status(ticket_id: str, new_status: TicketStatus) -> Ticket | None:
     if ticket is None:
         return None
 
+    # Remember the status BEFORE the change so we can decide whether to email.
+    # Re-selecting the same status in the dropdown is a no-op — we must not spam
+    # the requester for a change that didn't actually happen.
+    status_changed = ticket.status != new_status
+
     patch: dict = {"status": new_status.value}
 
     if new_status in (TicketStatus.RESOLVED, TicketStatus.CLOSED):
@@ -143,4 +188,11 @@ def set_status(ticket_id: str, new_status: TicketStatus) -> Ticket | None:
         if ticket.resolved_at is not None:
             patch["resolved_at"] = None
 
-    return ticket_repository.update(ticket_id, patch)
+    updated = ticket_repository.update(ticket_id, patch)
+
+    # Email the requester about the new status — but ONLY if it really changed
+    # and the update succeeded. Best-effort, so email never blocks the update.
+    if updated is not None and status_changed:
+        _notify(updated, email_templates.ticket_status_changed)
+
+    return updated
