@@ -10,6 +10,7 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { useSupport } from "@/context/SupportContext";
+import { useToast } from "@/context/ToastContext";
 import type { Ticket, TicketCategory, TicketPriority } from "@/types";
 
 const categories: TicketCategory[] = ["Network", "Account", "Software", "Email", "Hardware", "Other"];
@@ -20,6 +21,7 @@ const fieldClasses =
 
 export function NewTicketForm({ onCreated, onCancel }: { onCreated: (ticket: Ticket) => void; onCancel: () => void }) {
   const { addTicket } = useSupport();
+  const { showToast } = useToast();
   const [subject, setSubject] = useState("");
   const [category, setCategory] = useState<TicketCategory>("Other");
   const [priority, setPriority] = useState<TicketPriority>("Medium");
@@ -46,6 +48,7 @@ export function NewTicketForm({ onCreated, onCancel }: { onCreated: (ticket: Tic
         priority,
         description: description.trim(),
       });
+      showToast(`Ticket ${ticket.id} created. The IT team has been notified by email.`);
       onCreated(ticket);
     } catch {
       setError("Could not create the ticket. Please check your connection and try again.");

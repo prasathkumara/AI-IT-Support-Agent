@@ -6,6 +6,7 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 
 import { SupportProvider } from "@/context/SupportContext";
+import { ToastProvider } from "@/context/ToastContext";
 
 import "./globals.css";
 
@@ -31,7 +32,9 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body suppressHydrationWarning>
-        <SupportProvider>{children}</SupportProvider>
+        <ToastProvider>
+          <SupportProvider>{children}</SupportProvider>
+        </ToastProvider>
       </body>
     </html>
   );

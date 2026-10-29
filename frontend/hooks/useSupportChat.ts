@@ -19,6 +19,7 @@
 import { useCallback, useRef, useState } from "react";
 
 import { useSupport } from "@/context/SupportContext";
+import { useToast } from "@/context/ToastContext";
 import { resolutionQuestion, suggestedQuestions } from "@/data/mock-ai-responses";
 import { createConversation, latestAssistantReply, sendChatMessage, ApiError } from "@/lib/api";
 import { buildTicketDraft, matchScenario } from "@/lib/mock-ai";
@@ -46,6 +47,7 @@ interface ActiveIssue {
 
 export function useSupportChat() {
   const { user, tickets, addTicket } = useSupport();
+  const { showToast } = useToast();
   const [messages, setMessages] = useState<ChatMessage[]>(() => [greeting()]);
   const [phase, setPhase] = useState<ChatPhase>("idle");
   const [isTyping, setIsTyping] = useState(false);
@@ -154,6 +156,7 @@ export function useSupportChat() {
       try {
         const ticket = await addTicket(draft);
         if (id !== turnId.current) return;
+        showToast(`Ticket ${ticket.id} created. The IT team has been notified by email.`);
         activeIssue.current = null;
         setDraft(null);
         setPhase("idle");
@@ -175,7 +178,7 @@ export function useSupportChat() {
         setIsCreatingTicket(false);
       }
     })();
-  }, [addTicket, append, draft, isCreatingTicket]);
+  }, [addTicket, append, draft, isCreatingTicket, showToast]);
 
   const cancelTicket = useCallback(() => {
     if (!draft || isCreatingTicket) return;
