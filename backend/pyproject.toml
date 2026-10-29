@@ -47,6 +47,10 @@ dependencies = [
     # MUST be declared here or a fresh `.venv` will fail with
     # "ModuleNotFoundError: No module named 'docx'".
     "python-docx",
+    # Required by FastAPI to parse multipart/form-data (the .docx file
+    # upload on /knowledge/upload). Without it that route 500s on a
+    # fresh venv.
+    "python-multipart",
 ]
 
 # Optional dependencies â€” installed only when explicitly requested (e.g. for tests).
