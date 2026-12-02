@@ -39,9 +39,8 @@ export function NewTicketForm({ onCreated, onCancel }: { onCreated: (ticket: Tic
     setSubmitting(true);
     try {
       // addTicket calls the backend (POST /tickets). The server generates the
-      // real id and sets status=Open, so we only send the employee-entered
-      // fields. We still pass status:"Open" to satisfy the TicketDraft type;
-      // the backend ignores/overrides it.
+      // real id, status and requester (from the auth token), so we send only
+      // the four employee-entered fields.
       const ticket = await addTicket({
         subject: subject.trim(),
         category,

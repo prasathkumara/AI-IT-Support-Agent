@@ -77,9 +77,30 @@ def get_by_id(conversation_id: str) -> Conversation | None:
     return _document_to_model(document)
 
 
-def list_all(limit: int = 50) -> list[Conversation]:
-    """Return recent conversations, newest first, capped by `limit`."""
-    cursor = _collection().find().sort("created_at", -1).limit(limit)
+def get_owned_by_id(conversation_id: str, employee_id: str) -> Conversation | None:
+    """Find one conversation only if it belongs to `employee_id`.
+
+    A bad id and a wrong owner both give None, so callers can't tell the
+    difference between "missing" and "someone else's".
+    """
+    try:
+        object_id = ObjectId(conversation_id)
+    except (InvalidId, TypeError):
+        return None
+    document = _collection().find_one({"_id": object_id, "employee_id": employee_id})
+    if document is None:
+        return None
+    return _document_to_model(document)
+
+
+def list_by_employee(employee_id: str, limit: int = 50) -> list[Conversation]:
+    """Return one employee's conversations, newest first, capped by `limit`."""
+    cursor = (
+        _collection()
+        .find({"employee_id": employee_id})
+        .sort("created_at", -1)
+        .limit(limit)
+    )
     return [_document_to_model(doc) for doc in cursor]
 
 

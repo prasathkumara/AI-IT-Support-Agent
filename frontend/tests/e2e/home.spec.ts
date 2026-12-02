@@ -18,9 +18,9 @@ test("home page redirects to login and shows the branding", async ({ page }) => 
   // Step 2: with no saved session we should land on /login.
   await expect(page).toHaveURL(/\/login$/);
 
-  // Step 3: the hero heading and sign-in card are visible.
+  // Step 3: the hero heading and the email/password sign-in form are visible.
   // getByRole("heading", ...) finds headings by their accessible role and
   // text — the recommended, accessibility-friendly way to locate elements.
   await expect(page.getByRole("heading", { name: /Smarter support/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Sign in with Microsoft" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Sign in/ })).toBeVisible();
 });

@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.integrations.email import send_email
 from app.integrations.email import templates as email_templates
 from app.models.ticket import Ticket, TicketCategory, TicketPriority
+from app.models.user import User, UserRole
 from app.repositories import ticket_repository
 
 
@@ -67,9 +68,22 @@ def create_ticket(
     return created
 
 
-def get_ticket(ticket_id: str) -> Ticket | None:
-    """Fetch a single ticket by its friendly id (or None if not found)."""
-    return ticket_repository.get_by_id(ticket_id)
+def get_ticket(ticket_id: str, viewer: User) -> Ticket | None:
+    """Fetch one ticket if `viewer` may see it, else None.
+
+    Admins can see any ticket. Everyone else only sees tickets whose
+    requester_email matches their own email (compared in lowercase). A missing
+    ticket and someone else's ticket both return None, so the route answers
+    with the same 404 and never confirms that the ticket exists.
+    """
+    ticket = ticket_repository.get_by_id(ticket_id)
+    if ticket is None:
+        return None
+    if viewer.role == UserRole.ADMIN:
+        return ticket
+    if (ticket.requester_email or "").strip().lower() == viewer.email.strip().lower():
+        return ticket
+    return None
 
 
 def list_employee_tickets(requester_email: str, limit: int = 100) -> list[Ticket]:
@@ -80,9 +94,9 @@ def list_employee_tickets(requester_email: str, limit: int = 100) -> list[Ticket
 # Admin actions (admin ticket slice)
 # ---------------------------------------------------------------------------
 # These hold the BUSINESS RULES for what assigning/resolving means. The route
-# just calls them; the repository just stores what we tell it. The backend
-# trusts the assignee details sent by the caller (no backend admin model yet —
-# that belongs to the future auth phase).
+# just calls them; the repository just stores what we tell it. The assignee and
+# resolver details come from the signed-in admin's token (the route passes the
+# admin's name and email), never from the request body.
 
 from datetime import datetime, timezone
 

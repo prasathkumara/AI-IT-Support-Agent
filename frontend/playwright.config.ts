@@ -16,6 +16,11 @@ export default defineConfig({
   // Where Playwright looks for test files. All our e2e specs live here.
   testDir: "./tests/e2e",
 
+  // `next dev` compiles each page the first time it is visited, which can take
+  // longer than the default 5 s assertion timeout (e.g. waiting for a URL
+  // change after a click). 15 s keeps the suite stable without hiding real bugs.
+  expect: { timeout: 15_000 },
+
   // baseURL lets tests navigate with page.goto("/") instead of the full URL.
   // "/" then resolves against this address (the Next.js dev server).
   use: {

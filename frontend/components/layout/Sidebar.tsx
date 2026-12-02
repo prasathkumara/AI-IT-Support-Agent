@@ -25,8 +25,8 @@ function NavList({ collapsible, onNavigate }: { collapsible: boolean; onNavigate
   return (
     <nav aria-label="Main" className="mt-6 flex-1">
       <ul className="space-y-1">
-        {navItems.map(({ label, href, icon: Icon }) => {
-          const active = isActivePath(pathname, href);
+        {navItems.map(({ label, href, icon: Icon, exact }) => {
+          const active = isActivePath(pathname, href, exact);
           return (
             <li key={href}>
               <Link

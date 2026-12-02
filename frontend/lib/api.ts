@@ -1,4 +1,4 @@
-﻿// lib/api.ts — the single place the frontend talks to the backend.
+﻿// lib/api.ts - the single place the frontend talks to the backend.
 //
 // WHY THIS FILE EXISTS (same idea as the backend's repository layer):
 //   Instead of scattering fetch() calls across React components, every call to
@@ -6,9 +6,9 @@
 //   we fix ONE file. Components just call these functions and get clean data
 //   back (or a clear error).
 //
-// It wraps two backend endpoints that together power the AI chat:
-//   1. POST /conversations                   -> start a conversation, get its id
-//   2. POST /conversations/{id}/messages     -> send a message, get RAG+Claude reply
+// ONE FUNCTION DOES ALL THE NETWORK WORK: `apiFetch`.
+//   It attaches the login token, applies timeouts, and reacts to 401/403 in
+//   one place, so no individual API function can forget those steps.
 //
 // NEW CONCEPT: NEXT_PUBLIC_ env var
 //   NEXT_PUBLIC_API_BASE_URL is read from .env. The NEXT_PUBLIC_ prefix means
@@ -16,15 +16,243 @@
 //   a secret). We fall back to localhost:8000 so the app still works if .env is
 //   missing during development.
 
-import type { Ticket, TicketCategory, TicketPriority, TicketStatus } from "@/types";
+import { clearSession, getAccessToken } from "@/lib/session";
+import type {
+  AuthUser,
+  Ticket,
+  TicketCategory,
+  TicketPriority,
+  TicketStatus,
+} from "@/types";
 
 const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/+$/, "") || "http://localhost:8000";
+  process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/+$/, "") ||
+  "http://localhost:8000";
 
-// --- Types that mirror the backend response shapes -------------------------
-// These match app/schemas/conversation.py on the backend. Keeping a local copy
-// means TypeScript can check our usage; it is not auto-generated, so if the
-// backend schema changes, update these too.
+/** Timeout used for login and register calls. */
+const AUTH_TIMEOUT_MS = 10_000;
+
+const NETWORK_MESSAGE = "Could not reach the server. Is the backend running?";
+const FORBIDDEN_MESSAGE = "You don't have permission to do that.";
+
+// ===========================================================================
+// Errors and global auth events
+// ===========================================================================
+
+// NEW CONCEPT: a typed error
+//   We throw this custom error so callers can tell an API failure apart from
+//   any other kind of error, and show the user a friendly message.
+//   - kind "network": the request never got an answer (server down, timeout).
+//   - kind "http":    the server answered with an error status.
+export class ApiError extends Error {
+  status?: number; // undefined for network errors and timeouts
+  kind: "network" | "http";
+  fieldErrors?: Record<string, string>; // parsed from a 422 body: loc[-1] -> msg
+
+  constructor(
+    message: string,
+    options: {
+      status?: number;
+      kind?: "network" | "http";
+      fieldErrors?: Record<string, string>;
+    } = {},
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = options.status;
+    this.kind = options.kind ?? "http";
+    this.fieldErrors = options.fieldErrors;
+  }
+}
+
+// NEW CONCEPT: event handlers registered from outside
+//   This file is plain TypeScript, so it cannot use React hooks (like the
+//   router or the toast). Instead, a small React component registers two
+//   callbacks here, and apiFetch calls them when a 401 or 403 happens.
+interface AuthEventHandlers {
+  onUnauthorized: () => void;
+  onForbidden: (message: string) => void;
+}
+
+let authEventHandlers: AuthEventHandlers | null = null;
+
+export function registerAuthEventHandlers(
+  handlers: AuthEventHandlers | null,
+): void {
+  authEventHandlers = handlers;
+}
+
+// ===========================================================================
+// apiFetch: the one function that calls fetch()
+// ===========================================================================
+
+interface ApiFetchOptions {
+  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  body?: unknown; // JSON body
+  form?: FormData; // multipart body (knowledge upload)
+  auth?: boolean; // default true. false for /auth/login and /auth/register
+  timeoutMs?: number; // auth calls pass 10_000. Chat calls pass none (AI replies can be slow)
+}
+
+/**
+ * Read an error response body.
+ * Backend formats:
+ *   422 -> {"detail":[{"loc":["body","email"],"msg":"...","type":"..."}]}
+ *   other -> {"detail":"message"}
+ */
+function parseErrorBody(
+  data: unknown,
+  fallback: string,
+): { message: string; fieldErrors?: Record<string, string> } {
+  const detail =
+    typeof data === "object" && data !== null
+      ? (data as { detail?: unknown }).detail
+      : undefined;
+
+  if (typeof detail === "string" && detail) return { message: detail };
+
+  if (Array.isArray(detail)) {
+    const fieldErrors: Record<string, string> = {};
+    for (const item of detail) {
+      if (typeof item !== "object" || item === null) continue;
+      const { loc, msg } = item as { loc?: unknown; msg?: unknown };
+      if (!Array.isArray(loc) || loc.length === 0 || typeof msg !== "string")
+        continue;
+      const field = String(loc[loc.length - 1]); // loc[-1] is the field name
+      if (!(field in fieldErrors)) fieldErrors[field] = msg;
+    }
+    if (Object.keys(fieldErrors).length > 0) {
+      return { message: fallback, fieldErrors };
+    }
+  }
+  return { message: fallback };
+}
+
+export async function apiFetch<T>(
+  path: string,
+  options: ApiFetchOptions = {},
+): Promise<T> {
+  const { method = "GET", body, form, auth, timeoutMs } = options;
+  const useAuth = auth !== false;
+
+  const headers: Record<string, string> = {};
+  if (useAuth) {
+    const token = getAccessToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+  }
+
+  let requestBody: BodyInit | undefined;
+  if (form) {
+    // Do NOT set Content-Type for FormData: the browser adds it, including the
+    // multipart boundary.
+    requestBody = form;
+  } else if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    requestBody = JSON.stringify(body);
+  }
+
+  // NEW CONCEPT: AbortController
+  //   A way to cancel a fetch. We start a timer; if it fires, we abort.
+  const controller = new AbortController();
+  const timer =
+    timeoutMs !== undefined
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : undefined;
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      method,
+      headers,
+      body: requestBody,
+      signal: controller.signal,
+    });
+  } catch {
+    // fetch() rejects only on network-level failure or abort, not on 4xx/5xx.
+    throw new ApiError(NETWORK_MESSAGE, { kind: "network" });
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+
+  if (!response.ok) {
+    let data: unknown = null;
+    try {
+      data = await response.json();
+    } catch {
+      // No JSON body; the generic message is used.
+    }
+    const parsed = parseErrorBody(
+      data,
+      `Request failed (HTTP ${response.status}).`,
+    );
+
+    if (response.status === 401 && useAuth) {
+      clearSession();
+      authEventHandlers?.onUnauthorized();
+    } else if (response.status === 403) {
+      authEventHandlers?.onForbidden(FORBIDDEN_MESSAGE);
+    }
+
+    throw new ApiError(parsed.message, {
+      status: response.status,
+      kind: "http",
+      fieldErrors: response.status === 422 ? parsed.fieldErrors : undefined,
+    });
+  }
+
+  // 204 No Content (e.g. DELETE) has no body to parse.
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+// ===========================================================================
+// Auth - mirrors backend app/api/routes/auth.py
+// ===========================================================================
+
+export interface LoginResponse {
+  access_token: string;
+  token_type: "bearer";
+  user: AuthUser;
+}
+
+/** POST /auth/register -> the new user (role is always "employee"). */
+export function registerApi(input: {
+  name: string;
+  email: string;
+  password: string;
+}): Promise<AuthUser> {
+  return apiFetch<AuthUser>("/auth/register", {
+    method: "POST",
+    body: input,
+    auth: false,
+    timeoutMs: AUTH_TIMEOUT_MS,
+  });
+}
+
+/** POST /auth/login -> token + user. A wrong password must not sign anyone out, hence auth:false. */
+export function loginApi(
+  email: string,
+  password: string,
+): Promise<LoginResponse> {
+  return apiFetch<LoginResponse>("/auth/login", {
+    method: "POST",
+    body: { email, password },
+    auth: false,
+    timeoutMs: AUTH_TIMEOUT_MS,
+  });
+}
+
+/** GET /auth/me -> the signed-in user (used to restore a session on reload). */
+export function getMe(): Promise<AuthUser> {
+  return apiFetch<AuthUser>("/auth/me");
+}
+
+// ===========================================================================
+// Chat - mirrors backend app/api/routes/conversations.py
+// ===========================================================================
+//
+// These types match app/schemas/conversation.py on the backend. They are not
+// auto-generated, so if the backend schema changes, update these too.
 
 export interface ApiMessage {
   role: "user" | "assistant";
@@ -42,68 +270,31 @@ export interface ApiConversation {
   message_count: number;
 }
 
-// NEW CONCEPT: a typed error
-//   We throw this custom error so callers can tell an API failure apart from
-//   any other kind of error, and show the user a friendly message.
-export class ApiError extends Error {
-  constructor(message: string, readonly status?: number) {
-    super(message);
-    this.name = "ApiError";
-  }
-}
-
-// A small shared helper that does the fetch, checks the HTTP status, and parses
-// JSON. Every call below goes through this so error handling is consistent.
-async function request<T>(path: string, body: unknown): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-  } catch {
-    // fetch() itself rejects only on network-level failure (server down, CORS,
-    // no connection) — not on 4xx/5xx. Give a human-friendly message.
-    throw new ApiError("Could not reach the server. Is the backend running?");
-  }
-
-  if (!response.ok) {
-    // The backend sends errors as JSON like { "detail": "..." }. Try to read it.
-    let detail = `Request failed (HTTP ${response.status}).`;
-    try {
-      const data = await response.json();
-      if (data?.detail) detail = String(data.detail);
-    } catch {
-      // response had no JSON body; keep the generic message.
-    }
-    throw new ApiError(detail, response.status);
-  }
-
-  return (await response.json()) as T;
+/**
+ * Start a new conversation. The backend knows who you are from the token,
+ * so no employee id is sent.
+ * Mirrors: POST /conversations -> ApiConversation
+ */
+export function createConversation(): Promise<ApiConversation> {
+  return apiFetch<ApiConversation>("/conversations", {
+    method: "POST",
+    body: {},
+  });
 }
 
 /**
- * Start a new conversation on the backend.
- * Mirrors: POST /conversations  { employee_id }  -> ApiConversation
+ * Send one user message and get the updated conversation back. The backend
+ * runs RAG + Claude, so the LAST message is the AI answer. No timeout: AI
+ * replies can be slow.
+ * Mirrors: POST /conversations/{id}/messages  { content }
  */
-export async function createConversation(employeeId: string): Promise<ApiConversation> {
-  return request<ApiConversation>("/conversations", { employee_id: employeeId });
-}
-
-/**
- * Send one user message into a conversation and get the updated conversation
- * back. The backend runs RAG + Claude and appends the assistant reply, so the
- * LAST message in the returned list is the AI answer.
- * Mirrors: POST /conversations/{id}/messages  { content }  -> ApiConversation
- */
-export async function sendChatMessage(
+export function sendChatMessage(
   conversationId: string,
   content: string,
 ): Promise<ApiConversation> {
-  return request<ApiConversation>(
+  return apiFetch<ApiConversation>(
     `/conversations/${encodeURIComponent(conversationId)}/messages`,
-    { content },
+    { method: "POST", body: { content } },
   );
 }
 
@@ -117,14 +308,13 @@ export function latestAssistantReply(conversation: ApiConversation): string {
   return "";
 }
 
-
 // ===========================================================================
-// Tickets (employee slice) — mirrors backend app/api/routes/tickets.py
+// Tickets - mirrors backend app/api/routes/tickets.py
 // ===========================================================================
 //
 // The backend uses snake_case (requester_name); the frontend Ticket type uses
 // camelCase (requesterName). We translate at this boundary with
-// `apiTicketToTicket` so none of the existing UI components need to change.
+// `apiTicketToTicket` so UI components do not need to care.
 
 // Shape returned by the backend's TicketResponse (snake_case, as sent over JSON).
 export interface ApiTicket {
@@ -142,10 +332,9 @@ export interface ApiTicket {
   created_at: string;
 }
 
-// What we send to create a ticket (matches TicketCreateRequest on the backend).
+// What we send to create a ticket. The requester comes from the token on the
+// server, so the client no longer sends name or email.
 export interface CreateTicketPayload {
-  requester_name: string;
-  requester_email: string;
   subject: string;
   description: string;
   category: TicketCategory;
@@ -170,126 +359,78 @@ export function apiTicketToTicket(t: ApiTicket): Ticket {
   };
 }
 
-// A small GET helper (the existing `request` above is POST-only).
-async function getJson<T>(path: string): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, { method: "GET" });
-  } catch {
-    throw new ApiError("Could not reach the server. Is the backend running?");
-  }
-  if (!response.ok) {
-    let detail = `Request failed (HTTP ${response.status}).`;
-    try {
-      const data = await response.json();
-      if (data?.detail) detail = String(data.detail);
-    } catch {
-      // no JSON body; keep generic message
-    }
-    throw new ApiError(detail, response.status);
-  }
-  return (await response.json()) as T;
-}
-
-/**
- * Create a ticket.
- * Mirrors: POST /tickets  { requester_name, requester_email, subject, description, category, priority }
- */
-export async function createTicket(payload: CreateTicketPayload): Promise<Ticket> {
-  const created = await request<ApiTicket>("/tickets", payload);
+/** Mirrors: POST /tickets  { subject, description, category, priority } */
+export async function createTicket(
+  payload: CreateTicketPayload,
+): Promise<Ticket> {
+  const created = await apiFetch<ApiTicket>("/tickets", {
+    method: "POST",
+    body: payload,
+  });
   return apiTicketToTicket(created);
 }
 
-/**
- * List one employee's tickets, newest first.
- * Mirrors: GET /tickets?employee_id={email}
- */
-export async function listEmployeeTickets(employeeEmail: string): Promise<Ticket[]> {
-  const tickets = await getJson<ApiTicket[]>(
-    `/tickets?employee_id=${encodeURIComponent(employeeEmail)}`,
-  );
+/** List the signed-in user's own tickets, newest first. Mirrors: GET /tickets */
+export async function listMyTickets(): Promise<Ticket[]> {
+  const tickets = await apiFetch<ApiTicket[]>("/tickets");
   return tickets.map(apiTicketToTicket);
 }
 
-/**
- * Fetch one ticket by its friendly id (e.g. TICKET-1).
- * Mirrors: GET /tickets/{id}
- */
+/** Fetch one ticket by its friendly id (e.g. TICKET-1). Mirrors: GET /tickets/{id} */
 export async function getTicket(ticketId: string): Promise<Ticket> {
-  const ticket = await getJson<ApiTicket>(`/tickets/${encodeURIComponent(ticketId)}`);
+  const ticket = await apiFetch<ApiTicket>(
+    `/tickets/${encodeURIComponent(ticketId)}`,
+  );
   return apiTicketToTicket(ticket);
 }
 
-
-// A small PATCH helper (used for admin assign/resolve, which partially update
-// an existing ticket). Same error handling as the POST/GET helpers above.
-async function patchJson<T>(path: string, body: unknown): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-  } catch {
-    throw new ApiError("Could not reach the server. Is the backend running?");
-  }
-  if (!response.ok) {
-    let detail = `Request failed (HTTP ${response.status}).`;
-    try {
-      const data = await response.json();
-      if (data?.detail) detail = String(data.detail);
-    } catch {
-      // no JSON body; keep generic message
-    }
-    throw new ApiError(detail, response.status);
-  }
-  return (await response.json()) as T;
-}
-
-/**
- * List EVERY ticket, newest first (admin view).
- * Mirrors: GET /tickets/all
- */
+/** List EVERY ticket, newest first (admin view). Mirrors: GET /tickets/all */
 export async function listAllTickets(): Promise<Ticket[]> {
-  const tickets = await getJson<ApiTicket[]>("/tickets/all");
+  const tickets = await apiFetch<ApiTicket[]>("/tickets/all");
   return tickets.map(apiTicketToTicket);
 }
 
 /**
- * Assign a ticket to an IT admin. An Open ticket becomes In Progress.
- * Mirrors: PATCH /tickets/{id}/assign  { assignee_name, assignee_email }
+ * Assign a ticket to the signed-in admin. An Open ticket becomes In Progress.
+ * Mirrors: PATCH /tickets/{id}/assign (no body; the admin comes from the token)
  */
-export async function assignTicketApi(
-  ticketId: string,
-  assigneeName: string,
-  assigneeEmail: string,
-): Promise<Ticket> {
-  const updated = await patchJson<ApiTicket>(
+export async function assignTicketApi(ticketId: string): Promise<Ticket> {
+  const updated = await apiFetch<ApiTicket>(
     `/tickets/${encodeURIComponent(ticketId)}/assign`,
-    { assignee_name: assigneeName, assignee_email: assigneeEmail },
+    { method: "PATCH" },
   );
   return apiTicketToTicket(updated);
 }
 
 /**
- * Mark a ticket resolved. If unassigned, the resolver becomes the assignee.
- * Mirrors: PATCH /tickets/{id}/resolve  { resolver_name?, resolver_email? }
+ * Mark a ticket resolved by the signed-in admin.
+ * Mirrors: PATCH /tickets/{id}/resolve (no body)
  */
-export async function resolveTicketApi(
-  ticketId: string,
-  resolverName?: string,
-  resolverEmail?: string,
-): Promise<Ticket> {
-  const updated = await patchJson<ApiTicket>(
+export async function resolveTicketApi(ticketId: string): Promise<Ticket> {
+  const updated = await apiFetch<ApiTicket>(
     `/tickets/${encodeURIComponent(ticketId)}/resolve`,
-    { resolver_name: resolverName ?? null, resolver_email: resolverEmail ?? null },
+    { method: "PATCH" },
+  );
+  return apiTicketToTicket(updated);
+}
+
+/**
+ * Set a ticket to any status (Open / In Progress / Resolved / Closed).
+ * Mirrors: PATCH /tickets/{id}/status  { status }
+ */
+export async function setTicketStatusApi(
+  ticketId: string,
+  status: TicketStatus,
+): Promise<Ticket> {
+  const updated = await apiFetch<ApiTicket>(
+    `/tickets/${encodeURIComponent(ticketId)}/status`,
+    { method: "PATCH", body: { status } },
   );
   return apiTicketToTicket(updated);
 }
 
 // ===========================================================================
-// Knowledge base (admin) — mirrors backend app/api/routes/knowledge.py
+// Knowledge base (admin) - mirrors backend app/api/routes/knowledge.py
 // ===========================================================================
 
 // A knowledge document as returned by GET /knowledge (no chunks/embeddings).
@@ -315,75 +456,30 @@ export interface IngestionResult {
 /**
  * Upload a .docx file to the knowledge base (admin).
  * Mirrors: POST /knowledge/upload  (multipart: file[, title])
- *
- * Uses FormData (multipart/form-data) because we're sending a FILE, not JSON.
- * We do NOT set Content-Type ourselves — the browser sets it (with the correct
- * multipart boundary) automatically when the body is FormData.
  */
-export async function uploadKnowledgeDocx(file: File, title?: string): Promise<IngestionResult> {
+export function uploadKnowledgeDocx(
+  file: File,
+  title?: string,
+): Promise<IngestionResult> {
   const form = new FormData();
   form.append("file", file);
   if (title && title.trim()) form.append("title", title.trim());
-
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE_URL}/knowledge/upload`, {
-      method: "POST",
-      body: form,
-    });
-  } catch {
-    throw new ApiError("Could not reach the server. Is the backend running?");
-  }
-  if (!response.ok) {
-    let detail = `Upload failed (HTTP ${response.status}).`;
-    try {
-      const data = await response.json();
-      if (data?.detail) detail = String(data.detail);
-    } catch {
-      // no JSON body
-    }
-    throw new ApiError(detail, response.status);
-  }
-  return (await response.json()) as IngestionResult;
+  return apiFetch<IngestionResult>("/knowledge/upload", {
+    method: "POST",
+    form,
+  });
 }
 
-/**
- * List all knowledge documents, newest first (admin).
- * Mirrors: GET /knowledge
- */
-export async function listKnowledgeDocuments(): Promise<KnowledgeDocument[]> {
-  return getJson<KnowledgeDocument[]>("/knowledge");
+/** List all knowledge documents, newest first (admin). Mirrors: GET /knowledge */
+export function listKnowledgeDocuments(): Promise<KnowledgeDocument[]> {
+  return apiFetch<KnowledgeDocument[]>("/knowledge");
 }
 
-/**
- * Delete a knowledge document and its chunks (admin).
- * Mirrors: DELETE /knowledge/{id}  (204 No Content on success)
- */
-export async function deleteKnowledgeDocument(documentId: string): Promise<void> {
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE_URL}/knowledge/${encodeURIComponent(documentId)}`, {
-      method: "DELETE",
-    });
-  } catch {
-    throw new ApiError("Could not reach the server. Is the backend running?");
-  }
-  if (!response.ok) {
-    throw new ApiError(`Delete failed (HTTP ${response.status}).`, response.status);
-  }
-}
-
-/**
- * Set a ticket to any status (Open / In Progress / Resolved / Closed).
- * Mirrors: PATCH /tickets/{id}/status  { status }
- */
-export async function setTicketStatusApi(
-  ticketId: string,
-  status: TicketStatus,
-): Promise<Ticket> {
-  const updated = await patchJson<ApiTicket>(
-    `/tickets/${encodeURIComponent(ticketId)}/status`,
-    { status },
-  );
-  return apiTicketToTicket(updated);
+/** Delete a knowledge document and its chunks (admin). Mirrors: DELETE /knowledge/{id} (204) */
+export async function deleteKnowledgeDocument(
+  documentId: string,
+): Promise<void> {
+  await apiFetch<void>(`/knowledge/${encodeURIComponent(documentId)}`, {
+    method: "DELETE",
+  });
 }

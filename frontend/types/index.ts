@@ -38,14 +38,6 @@ export interface Ticket {
 /** "employee" raises tickets; "admin" (IT staff) sees and manages every ticket. */
 export type UserRole = "employee" | "admin";
 
-export interface Employee {
-  role: UserRole;
-  name: string;
-  email: string;
-  jobTitle: string;
-  department: string;
-}
-
 export type ActivityKind = "ticket-update" | "ticket-created" | "announcement";
 
 export interface ActivityItem {
@@ -108,12 +100,31 @@ export type ChatPhase = "idle" | "awaiting-resolution" | "confirming-ticket";
 
 /** The result of the local mock "AI" for one employee message. */
 export type MockAIResponse =
-  | { kind: "scenario"; scenario: TroubleshootingScenario; message: string; steps: string[] }
+  | {
+      kind: "scenario";
+      scenario: TroubleshootingScenario;
+      message: string;
+      steps: string[];
+    }
   | { kind: "fallback"; message: string; suggestions: string[] };
 
 /** A ticket that has been drafted in the chat but not yet confirmed. */
 export type TicketDraft = Omit<
   Ticket,
-  "id" | "status" | "createdAt" | "requesterName" | "requesterEmail" | "assigneeName" | "assigneeEmail" | "resolvedAt"
+  | "id"
+  | "status"
+  | "createdAt"
+  | "requesterName"
+  | "requesterEmail"
+  | "assigneeName"
+  | "assigneeEmail"
+  | "resolvedAt"
 >;
 
+/** The signed-in user as returned by the backend (`/auth/login`, `/auth/me`). */
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+}

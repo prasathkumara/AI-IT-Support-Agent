@@ -18,7 +18,7 @@ import type { TicketPriority } from "@/types";
 const priorityRank: Record<TicketPriority, number> = { High: 0, Medium: 1, Low: 2 };
 
 export default function AdminOverviewPage() {
-  const { user, tickets, admins, assignTicket, resolveTicket } = useSupport();
+  const { user, tickets, assignTicket, resolveTicket } = useSupport();
   if (!user) return null; // AppShell redirects to /login
 
   const queue = tickets
@@ -52,7 +52,7 @@ export default function AdminOverviewPage() {
         </div>
         <TicketList
           tickets={queue}
-          adminActions={{ admins, onAssign: assignTicket, onResolve: resolveTicket }}
+          adminActions={{ currentUserEmail: user.email, onAssign: assignTicket, onResolve: resolveTicket }}
           ticketHref={(id) => `/admin/tickets/${id}`}
           empty={<EmptyState className="py-12" title="All caught up" description="Every ticket has been resolved." />}
         />

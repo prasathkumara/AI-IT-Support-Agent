@@ -12,13 +12,13 @@ import type { ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { PriorityBadge, StatusBadge } from "@/components/ui/StatusBadge";
 import { formatDate } from "@/lib/utils";
-import type { Employee, Ticket, TicketStatus } from "@/types";
+import type { Ticket, TicketStatus } from "@/types";
 
 export const ticketStatuses: TicketStatus[] = ["Open", "In Progress", "Resolved"];
 
 export interface AdminActions {
-  admins: Employee[];
-  onAssign: (id: string, adminEmail: string) => void;
+  currentUserEmail: string;
+  onAssign: (id: string) => void;
   onResolve: (id: string) => void;
 }
 
@@ -30,31 +30,29 @@ interface TicketListProps {
   empty: ReactNode;
 }
 
-/** "Assign to" dropdown. Resolved tickets keep their assignee as plain text. */
-export function AssignSelect({ ticket, actions, className }: { ticket: Ticket; actions: AdminActions; className?: string }) {
-  if (ticket.status === "Resolved") return <AssigneeName ticket={ticket} />;
+/**
+ * Shows who a ticket is assigned to, plus an "Assign to me" button when it is
+ * not already mine and not Resolved. Admins can only assign to themselves.
+ */
+export function AssignControl({ ticket, actions }: { ticket: Ticket; actions: AdminActions }) {
+  const canAssign = ticket.status !== "Resolved" && ticket.assigneeEmail !== actions.currentUserEmail;
   return (
-    <select
-      value={ticket.assigneeEmail ?? ""}
-      onChange={(e) => actions.onAssign(ticket.id, e.target.value)}
-      aria-label={`Assign ${ticket.id}`}
-      className={
-        className ??
-        "h-8 max-w-[11rem] rounded-lg border border-slate-200 bg-white pl-2 pr-7 text-xs font-medium text-ink focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100"
-      }
-    >
-      <option value="" disabled>
-        Unassigned
-      </option>
-      {actions.admins.map((admin) => (
-        <option key={admin.email} value={admin.email}>
-          {admin.name}
-        </option>
-      ))}
-    </select>
+    <div className="flex flex-wrap items-center gap-2">
+      <AssigneeName ticket={ticket} />
+      {canAssign && (
+        <Button
+          size="sm"
+          variant="secondary"
+          className="h-8"
+          onClick={() => actions.onAssign(ticket.id)}
+          aria-label={`Assign ${ticket.id} to me`}
+        >
+          Assign to me
+        </Button>
+      )}
+    </div>
   );
 }
-
 export function AssigneeName({ ticket }: { ticket: Ticket }) {
   return ticket.assigneeName ? (
     <span className="whitespace-nowrap text-ink">{ticket.assigneeName}</span>
@@ -141,7 +139,7 @@ export function TicketList({ tickets, adminActions, ticketHref, empty }: TicketL
                 <PriorityBadge priority={ticket.priority} />
               </td>
               <td className="px-4 py-3.5">
-                {adminActions ? <AssignSelect ticket={ticket} actions={adminActions} /> : <AssigneeName ticket={ticket} />}
+                {adminActions ? <AssignControl ticket={ticket} actions={adminActions} /> : <AssigneeName ticket={ticket} />}
               </td>
               <td className="px-4 py-3.5">
                 <StatusBadge status={ticket.status} />
@@ -175,7 +173,7 @@ export function TicketList({ tickets, adminActions, ticketHref, empty }: TicketL
             </p>
             {adminActions ? (
               <div className="mt-3 flex items-center justify-between gap-3">
-                <AssignSelect ticket={ticket} actions={adminActions} />
+                <AssignControl ticket={ticket} actions={adminActions} />
                 <ResolveCell ticket={ticket} actions={adminActions} />
               </div>
             ) : (

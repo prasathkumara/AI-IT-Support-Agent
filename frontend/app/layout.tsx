@@ -5,6 +5,7 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 
+import ApiEventBridge from "@/components/auth/ApiEventBridge";
 import { SupportProvider } from "@/context/SupportContext";
 import { ToastProvider } from "@/context/ToastContext";
 
@@ -33,7 +34,10 @@ export default function RootLayout({
     <html lang="en">
       <body suppressHydrationWarning>
         <ToastProvider>
-          <SupportProvider>{children}</SupportProvider>
+          <SupportProvider>
+            <ApiEventBridge />
+            {children}
+          </SupportProvider>
         </ToastProvider>
       </body>
     </html>

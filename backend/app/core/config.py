@@ -1,4 +1,4 @@
-﻿"""Application configuration (Phase 2).
+"""Application configuration (Phase 2).
 
 WHAT THIS FILE DOES
 -------------------
@@ -21,8 +21,10 @@ WHY A CACHED getter (get_settings)
     cheap and consistent. FastAPI can also use this with dependency injection.
 """
 
+from datetime import timedelta
 from functools import lru_cache
 
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -110,9 +112,56 @@ class Settings(BaseSettings):
         sending (and avoid errors) when email isn't set up yet."""
         return bool(self.smtp_host.strip())
 
+    # --- Authentication --- login, JWT tokens, seeded admin ------------------
+    # NEW CONCEPT: SecretStr.
+    #   A pydantic type that holds a string but hides it when printed or logged
+    #   (repr shows **********). You read the real value only on purpose, with
+    #   `.get_secret_value()`. This stops accidental leaks via print()/logs.
+    admin_email: str = ""
+    admin_password: SecretStr = SecretStr("")
+    admin_name: str = ""
+
+    # The key used to sign login tokens (JWTs). Whoever knows it can forge
+    # tokens, so it must be set in .env and never committed.
+    jwt_secret: SecretStr = SecretStr("")
+    access_token_expire_minutes: int = 60
+
+    # NEW CONCEPT: field_validator (mode="before").
+    #   A function pydantic runs on a raw value BEFORE type conversion. Here it
+    #   turns bad input (blank, "abc", 0, -5) into the safe default of 60
+    #   instead of crashing startup or issuing tokens that never/instantly expire.
+    @field_validator("access_token_expire_minutes", mode="before")
+    @classmethod
+    def _positive_minutes_or_default(cls, value):
+        """Any blank, non-numeric, zero, or negative value falls back to 60."""
+        try:
+            minutes = int(str(value).strip())
+        except (TypeError, ValueError):
+            return 60
+        return minutes if minutes > 0 else 60
+
+    @property
+    def admin_display_name(self) -> str:
+        """Seeded admin's name, or "Admin" when ADMIN_NAME is blank."""
+        return self.admin_name.strip() or "Admin"
+
+    @property
+    def token_lifetime(self) -> timedelta:
+        """How long an issued access token stays valid."""
+        return timedelta(minutes=self.access_token_expire_minutes)
+
 
 @lru_cache
 def get_settings() -> Settings:
     """Return the app settings, building them once and caching the result."""
     return Settings()
+
+
+def require_startup_secrets(settings: Settings) -> None:
+    """Fail fast at startup if a required secret is missing.
+
+    The message names the setting but never includes any secret value.
+    """
+    if not settings.jwt_secret.get_secret_value().strip():
+        raise RuntimeError("Missing required setting: JWT_SECRET. Set it in backend/.env.")
 

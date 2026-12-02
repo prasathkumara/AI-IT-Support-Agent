@@ -18,27 +18,29 @@ from app.models.conversation import Conversation, Message
 from app.repositories import conversation_repository
 
 
-def create_conversation(employee_id: str) -> Conversation:
-    """Start a new, empty, active conversation for an employee."""
+def create_conversation(owner: str) -> Conversation:
+    """Start a new, empty, active conversation owned by `owner` (their email)."""
     # Build a fresh Conversation model. Status defaults to ACTIVE and messages
     # to an empty list (see the model's defaults).
-    conversation = Conversation(employee_id=employee_id)
+    conversation = Conversation(employee_id=owner)
     # Hand it to the repository to persist, and return the saved version
     # (which now has an id).
     return conversation_repository.create(conversation)
 
 
-def get_conversation(conversation_id: str) -> Conversation | None:
-    """Fetch a single conversation by id (or None if it doesn't exist)."""
-    return conversation_repository.get_by_id(conversation_id)
+def get_conversation(conversation_id: str, owner_email: str) -> Conversation | None:
+    """Fetch a conversation if it exists AND belongs to `owner_email`, else None."""
+    return conversation_repository.get_owned_by_id(conversation_id, owner_email)
 
 
-def list_conversations(limit: int = 50) -> list[Conversation]:
-    """List recent conversations, newest first."""
-    return conversation_repository.list_all(limit=limit)
+def list_conversations(owner_email: str, limit: int = 50) -> list[Conversation]:
+    """List the caller's own conversations, newest first."""
+    return conversation_repository.list_by_employee(owner_email, limit=limit)
 
 
-def send_message(conversation_id: str, user_text: str) -> Conversation | None:
+def send_message(
+    conversation_id: str, owner_email: str, user_text: str
+) -> Conversation | None:
     """One chat turn: save the user's message, ask the AI, save the reply.
 
     This is where the data layer meets the AI layer. Steps:
@@ -48,9 +50,11 @@ def send_message(conversation_id: str, user_text: str) -> Conversation | None:
       4. Save the assistant's reply.
       5. Return the updated conversation (now containing both new messages).
 
-    Returns None if the conversation doesn't exist.
+    Returns None if the conversation doesn't exist or isn't owned by the
+    caller. That check happens first, so nothing is saved and the AI is never
+    called for a non-owner.
     """
-    conversation = conversation_repository.get_by_id(conversation_id)
+    conversation = conversation_repository.get_owned_by_id(conversation_id, owner_email)
     if conversation is None:
         return None
 

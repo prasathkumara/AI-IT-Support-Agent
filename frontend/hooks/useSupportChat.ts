@@ -20,22 +20,40 @@ import { useCallback, useRef, useState } from "react";
 
 import { useSupport } from "@/context/SupportContext";
 import { useToast } from "@/context/ToastContext";
-import { resolutionQuestion, suggestedQuestions } from "@/data/mock-ai-responses";
-import { createConversation, latestAssistantReply, sendChatMessage, ApiError } from "@/lib/api";
+import {
+  resolutionQuestion,
+  suggestedQuestions,
+} from "@/data/mock-ai-responses";
+import {
+  createConversation,
+  latestAssistantReply,
+  sendChatMessage,
+  ApiError,
+} from "@/lib/api";
 import { buildTicketDraft, matchScenario } from "@/lib/mock-ai";
 import { createId } from "@/lib/utils";
-import type { ChatMessage, ChatPhase, TicketDraft, TroubleshootingScenario } from "@/types";
+import type {
+  ChatMessage,
+  ChatPhase,
+  TicketDraft,
+  TroubleshootingScenario,
+} from "@/types";
 
 type NewMessage = Omit<ChatMessage, "id" | "createdAt">;
 
 function makeMessage(message: NewMessage): ChatMessage {
-  return { ...message, id: createId("msg"), createdAt: new Date().toISOString() };
+  return {
+    ...message,
+    id: createId("msg"),
+    createdAt: new Date().toISOString(),
+  };
 }
 
 function greeting(): ChatMessage {
   return makeMessage({
     role: "assistant",
-    content: "Hi! I'm your AI IT assistant. Describe the issue you're running into and I'll help you fix it.",
+    content:
+      "Hi! I'm your AI IT assistant. Describe the issue you're running into and I'll help you fix it.",
     suggestions: suggestedQuestions,
   });
 }
@@ -46,7 +64,7 @@ interface ActiveIssue {
 }
 
 export function useSupportChat() {
-  const { user, tickets, addTicket } = useSupport();
+  const { tickets, addTicket } = useSupport();
   const { showToast } = useToast();
   const [messages, setMessages] = useState<ChatMessage[]>(() => [greeting()]);
   const [phase, setPhase] = useState<ChatPhase>("idle");
@@ -66,15 +84,14 @@ export function useSupportChat() {
     setMessages((prev) => [...prev, ...next.map(makeMessage)]);
   }, []);
 
-  // Ensure a backend conversation exists; create it on first use. Uses the
-  // signed-in user's email as the employee_id (works until real auth exists).
+  // Ensure a backend conversation exists; create it on first use. The server
+  // reads the employee from the auth token, so we send no identity here.
   const ensureConversation = useCallback(async (): Promise<string> => {
     if (conversationId.current) return conversationId.current;
-    const employeeId = user?.email ?? "anonymous@local";
-    const convo = await createConversation(employeeId);
+    const convo = await createConversation();
     conversationId.current = convo.id;
     return convo.id;
-  }, [user]);
+  }, []);
 
   const sendMessage = useCallback(
     (raw: string) => {
@@ -95,7 +112,9 @@ export function useSupportChat() {
           const convoId = await ensureConversation();
           const conversation = await sendChatMessage(convoId, text);
           if (id !== turnId.current) return; // a newer turn / new chat superseded this
-          const reply = latestAssistantReply(conversation) || "I'm sorry, I couldn't generate a reply. Please try again.";
+          const reply =
+            latestAssistantReply(conversation) ||
+            "I'm sorry, I couldn't generate a reply. Please try again.";
 
           activeIssue.current = { text, scenario: matchScenario(text) };
           setIsTyping(false);
@@ -111,7 +130,11 @@ export function useSupportChat() {
             error instanceof ApiError
               ? `Sorry, I hit a problem reaching the assistant: ${error.message}`
               : "Sorry, something went wrong. Please try again.";
-          append({ role: "assistant", content: message, suggestions: suggestedQuestions });
+          append({
+            role: "assistant",
+            content: message,
+            suggestions: suggestedQuestions,
+          });
           setPhase("idle");
         }
       })();
@@ -142,7 +165,13 @@ export function useSupportChat() {
       content:
         "Sorry that didn't solve it. I can escalate this to the IT team so a specialist can take a look. I've prepared a ticket with the details below — please review it and confirm to submit.",
     });
-    setDraft(buildTicketDraft(issue?.text ?? "Issue not resolved by AI troubleshooting.", issue?.scenario, tickets));
+    setDraft(
+      buildTicketDraft(
+        issue?.text ?? "Issue not resolved by AI troubleshooting.",
+        issue?.scenario,
+        tickets,
+      ),
+    );
     setPhase("confirming-ticket");
   }, [append, isTyping, phase, tickets]);
 
@@ -156,7 +185,9 @@ export function useSupportChat() {
       try {
         const ticket = await addTicket(draft);
         if (id !== turnId.current) return;
-        showToast(`Ticket ${ticket.id} created. The IT team has been notified by email.`);
+        showToast(
+          `Ticket ${ticket.id} created. The IT team has been notified by email.`,
+        );
         activeIssue.current = null;
         setDraft(null);
         setPhase("idle");

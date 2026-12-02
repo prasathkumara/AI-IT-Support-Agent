@@ -48,7 +48,7 @@ Here's the toolkit we're using, grouped by area. In Phase 1 most of these are on
 | **RAG**               | Text chunking, embeddings, MongoDB Atlas Vector Search |
 | **Database**          | MongoDB Atlas                                          |
 | **File storage**      | Azure Blob Storage or AWS S3 (configurable)            |
-| **Authentication**    | Manual auth (added in a later phase)                   |
+| **Authentication**    | Email + password login, JWT tokens, role-based access  |
 | **Testing**           | Pytest (backend), Playwright (frontend)                |
 | **Deployment**        | Docker                                                 |
 | **Version control**   | Git                                                    |
@@ -191,13 +191,45 @@ copy .env.example .env
 npm run dev
 ```
 
-Open **http://localhost:3000**. Sign-in is simulated - use a demo account from the login screen:
-
-- **Employee:** `alex.morgan@contoso.com`
-- **IT Admin:** `it.admin@contoso.com`
+Open **http://localhost:3000**. Sign in with a real account: the admin account is created from `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `backend/.env` (see [Authentication](#authentication)), and employees register at **http://localhost:3000/register**.
 
 > **Note:** the frontend calls the backend at `NEXT_PUBLIC_API_BASE_URL` (default `http://localhost:8000`). If Next.js starts on a different port (e.g. 3001), make sure that port is in the backend `CORS_ALLOW_ORIGINS` so the browser is not blocked by CORS.
 
 ### Running both together
 
 The app works fully only when **both** servers run at once: the frontend (3000) serves the UI and calls the backend (8000) for AI chat, knowledge, and tickets. Start the backend first, then the frontend.
+
+## Authentication
+
+The app uses real email and password login. The backend issues a signed **JWT** (a token the browser sends with each request) and checks the user's role (Employee or IT Admin) on protected routes.
+
+> **New concept: JWT.** A JSON Web Token is a small signed string. The server signs it with a secret (`JWT_SECRET`). If anyone changes the token, the signature no longer matches and the server rejects it.
+
+Set these variables in `backend/.env` (the template `backend/.env.example` lists them with placeholders):
+
+| Variable                      | Purpose                                                                                   |
+| ----------------------------- | ----------------------------------------------------------------------------------------- |
+| `JWT_SECRET`                  | Secret used to sign login tokens. Required: the backend will not start if it is blank.    |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | How long a token stays valid. Blank or invalid values fall back to 60.                    |
+| `ADMIN_EMAIL`                 | Email of the first IT Admin account.                                                      |
+| `ADMIN_PASSWORD`              | Password of the first IT Admin account. Use a strong one.                                 |
+| `ADMIN_NAME`                  | Display name of the admin. Defaults to `Admin` when blank.                                |
+
+Generate a value for `JWT_SECRET`:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+How accounts are created:
+
+- **Admin:** at backend startup, the admin is created from `ADMIN_EMAIL` and `ADMIN_PASSWORD` if no user with that email exists yet. If either is blank, seeding is skipped.
+- **Employees:** register themselves at `/register` (for example http://localhost:3000/register).
+
+Run the backend tests from `backend/` with the virtual environment active:
+
+```powershell
+python -m pytest -q
+```
+
+> **Security reminder:** real values for `JWT_SECRET` and `ADMIN_PASSWORD` live only in `backend/.env`, which is git-ignored. Never put real secrets in `.env.example`, the README, or any committed file.

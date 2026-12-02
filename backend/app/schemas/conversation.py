@@ -21,16 +21,6 @@ from pydantic import BaseModel, computed_field
 from app.models.conversation import ConversationStatus, Message
 
 
-class ConversationCreateRequest(BaseModel):
-    """What a client sends to start a conversation.
-
-    Only `employee_id` — everything else (id, status, timestamps) is decided by
-    the server, so the client can't set them.
-    """
-
-    employee_id: str
-
-
 class ConversationResponse(BaseModel):
     """What we send back to the client for a conversation."""
 

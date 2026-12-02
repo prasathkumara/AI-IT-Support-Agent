@@ -6,14 +6,17 @@
 // For employees the search box doubles as an "ask the AI" entry point:
 // submitting it opens AI Support with the text as the first question. For the
 // IT admin it searches all tickets instead.
-import { Bell, ChevronDown, LogOut, Menu, Search, UserRound } from "lucide-react";
-import Link from "next/link";
+import { ChevronDown, LogOut, Menu, Search } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { useSupport } from "@/context/SupportContext";
 import { cn } from "@/lib/utils";
+
+function roleLabel(role: string): string {
+  return role === "admin" ? "Admin" : "Employee";
+}
 
 function ProfileMenu() {
   const router = useRouter();
@@ -51,9 +54,9 @@ function ProfileMenu() {
         className="flex items-center gap-2 rounded-xl p-1 pr-2 transition-colors hover:bg-slate-100"
       >
         <Avatar name={user.name} />
-        <span className="hidden text-left leading-tight lg:block">
+        <span className="hidden text-left leading-tight sm:block">
           <span className="block text-sm font-medium text-ink">{user.name}</span>
-          <span className="block text-xs text-ink-subtle">{user.jobTitle}</span>
+          <span className="block text-xs text-ink-subtle">{roleLabel(user.role)}</span>
         </span>
         <ChevronDown className={cn("hidden h-4 w-4 text-ink-subtle transition-transform sm:block", open && "rotate-180")} aria-hidden="true" />
       </button>
@@ -68,19 +71,9 @@ function ProfileMenu() {
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-ink">{user.name}</p>
               <p className="truncate text-xs text-ink-subtle">{user.email}</p>
+              <p className="truncate text-xs font-medium text-brand-700">{roleLabel(user.role)}</p>
             </div>
           </div>
-          {user.role === "employee" && (
-            <Link
-              href="/profile"
-              role="menuitem"
-              onClick={() => setOpen(false)}
-              className="mt-1 flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-ink hover:bg-slate-50"
-            >
-              <UserRound className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
-              My profile
-            </Link>
-          )}
           <button
             type="button"
             role="menuitem"
@@ -144,16 +137,6 @@ export function Header({ onMenuClick }: { onMenuClick: () => void }) {
         </form>
 
         <div className="ml-auto flex items-center gap-1 sm:gap-2">
-          {!isAdmin && (
-            <Link
-              href="/notifications"
-              className="relative rounded-xl p-2.5 text-ink-muted transition-colors hover:bg-slate-100 hover:text-ink"
-              aria-label="Notifications, 2 unread"
-            >
-              <Bell className="h-5 w-5" aria-hidden="true" />
-              <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white" aria-hidden="true" />
-            </Link>
-          )}
           <ProfileMenu />
         </div>
       </div>

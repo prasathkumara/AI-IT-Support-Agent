@@ -1,22 +1,20 @@
 ﻿"use client";
 
-// SupportContext — the single source of shared client state for the app.
+// SupportContext - the single source of shared client state for the app.
 //
 // New concept: React Context. Context lets any component read shared state
-// without passing props through every level. Here it holds the simulated
-// signed-in user, the ticket lists and the activity feed.
+// without passing props through every level. Here it holds the signed-in user,
+// the ticket lists and the activity feed.
 //
-// INTEGRATION STATUS:
-//   - EMPLOYEE tickets are REAL: `myTickets` loads from the backend for the
-//     signed-in employee; `addTicket` creates via the API.
-//   - ADMIN tickets are now REAL too: `tickets` (every ticket) loads from the
-//     backend for a signed-in admin; `assignTicket` / `resolveTicket` call the
-//     backend and update state with the server response.
-//   - The `activity` feed is still MOCK (no backend endpoint yet), so the
-//     notifications it produces on assign/resolve are local-only for now.
+// AUTH (real, backed by the API):
+//   - `login` calls POST /auth/login and stores the token + profile.
+//   - On page load we ask GET /auth/me to confirm the stored token is still
+//     valid. Until that answers, `authStatus` is "restoring" and `user` is
+//     null, so a stale profile is never shown.
+//   - The ROLE always comes from the server's answer, never from the email.
 //
-// Roles: an "employee" sees their own tickets (`myTickets`); an "admin" sees
-// every ticket (`tickets`) and manages them.
+// TICKETS (real): employees load their own tickets, admins load every ticket.
+// ACTIVITY: local-only for now (no backend endpoint), starts empty.
 import {
   createContext,
   useCallback,
@@ -27,49 +25,56 @@ import {
   type ReactNode,
 } from "react";
 
-import { mockActivity, mockAdmins, mockEmployee } from "@/data/mock-tickets";
 import {
   assignTicketApi,
   createTicket,
+  getMe,
   listAllTickets,
-  listEmployeeTickets,
+  listMyTickets,
+  loginApi,
   resolveTicketApi,
   setTicketStatusApi,
 } from "@/lib/api";
-import { createId, nameFromEmail } from "@/lib/utils";
-import type { ActivityItem, Employee, Ticket, TicketDraft, TicketStatus, UserRole } from "@/types";
-
-const STORAGE_KEYS = {
-  session: "aits.v3.session",
-  activity: "aits.v3.activity",
-} as const;
+import { clearSession, loadSession, saveSession, updateStoredUser } from "@/lib/session";
+import { createId } from "@/lib/utils";
+import type { ActivityItem, AuthUser, Ticket, TicketDraft, TicketStatus, UserRole } from "@/types";
 
 /** Where each role lands after signing in. */
 export function homePathFor(role: UserRole): string {
   return role === "admin" ? "/admin" : "/dashboard";
 }
 
+// New concept: a union type. `AuthStatus` can only be one of these three
+// strings, so the compiler stops us from checking for a misspelled state.
+export type AuthStatus = "restoring" | "authenticated" | "unauthenticated";
+
 interface SupportContextValue {
+  /** "restoring" while we verify a stored token with the server. */
+  authStatus: AuthStatus;
+  /** Kept for existing callers: true once the restore check has finished. */
   hydrated: boolean;
-  user: Employee | null;
-  /** Every ticket in the system — loaded from the backend for admins. */
+  /** The signed-in user, or null (also null while restoring). */
+  user: AuthUser | null;
+  /** Every ticket in the system - loaded from the backend for admins. */
   tickets: Ticket[];
   /** True while the admin's all-tickets list is loading from the backend. */
   ticketsLoading: boolean;
-  /** The signed-in employee's own tickets — loaded from the backend. */
+  /** The signed-in employee's own tickets - loaded from the backend. */
   myTickets: Ticket[];
   /** True while the employee's tickets are being fetched from the backend. */
   myTicketsLoading: boolean;
-  /** Activity relevant to the signed-in user (still mock). */
+  /** Activity relevant to the signed-in user (local-only). */
   activity: ActivityItem[];
-  /** The IT admins a ticket can be assigned to (still mock). */
-  admins: Employee[];
-  login: (email: string) => Employee;
+  /** Sign in with the API. Rejects with an ApiError on failure. */
+  login: (email: string, password: string) => Promise<AuthUser>;
+  /** Sign out: clears the stored session and all per-user state. */
   logout: () => void;
+  /** Update state after the API client reported a 401 (it already cleared storage). */
+  markSignedOut: () => void;
   /** Create a ticket via the backend. */
   addTicket: (draft: TicketDraft) => Promise<Ticket>;
-  /** Admin: assign a ticket to an IT admin (by email). Calls the backend. */
-  assignTicket: (id: string, adminEmail: string) => void;
+  /** Admin: assign a ticket to the signed-in admin. Calls the backend. */
+  assignTicket: (id: string) => void;
   /** Admin: resolve a ticket. Calls the backend. */
   resolveTicket: (id: string) => void;
   /** Admin: set a ticket to any status (Open/In Progress/Resolved/Closed). */
@@ -78,52 +83,56 @@ interface SupportContextValue {
 
 const SupportContext = createContext<SupportContextValue | null>(null);
 
-function readStorage<T>(key: string): T | null {
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeStorage(key: string, value: unknown): void {
-  try {
-    if (value === null) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Storage can be unavailable (private mode, quota) — app still works in memory.
-  }
-}
-
 export function SupportProvider({ children }: { children: ReactNode }) {
-  const [hydrated, setHydrated] = useState(false);
-  const [user, setUser] = useState<Employee | null>(null);
-  // Tickets now come from the backend. `tickets` = all (admin), `myTickets` = mine.
+  const [authStatus, setAuthStatus] = useState<AuthStatus>("restoring");
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [ticketsLoading, setTicketsLoading] = useState(false);
   const [myTickets, setMyTickets] = useState<Ticket[]>([]);
   const [myTicketsLoading, setMyTicketsLoading] = useState(false);
-  // Activity feed stays mock for now.
-  const [activity, setActivity] = useState<ActivityItem[]>(mockActivity);
+  const [activity, setActivity] = useState<ActivityItem[]>([]);
 
-  // Load persisted state once, after the first client render.
+  const hydrated = authStatus !== "restoring";
+
+  // Restore a session once, after the first client render.
   useEffect(() => {
-    setUser(readStorage<Employee>(STORAGE_KEYS.session));
-    const storedActivity = readStorage<ActivityItem[]>(STORAGE_KEYS.activity);
-    if (storedActivity) setActivity(storedActivity);
-    setHydrated(true);
+    const stored = loadSession();
+    if (!stored) {
+      setAuthStatus("unauthenticated");
+      return;
+    }
+    // Stay "restoring" (user stays null) until the server confirms the token.
+    let cancelled = false;
+    getMe()
+      .then((me) => {
+        if (cancelled) return;
+        updateStoredUser(me);
+        setUser(me);
+        setAuthStatus("authenticated");
+      })
+      .catch(() => {
+        if (cancelled) return;
+        // 401: the API client already cleared the stored session.
+        // Network error or 5xx: we cannot tell if the token is good, so we
+        // keep it stored (a later reload may succeed) but treat this visit
+        // as signed out.
+        setUser(null);
+        setAuthStatus("unauthenticated");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Load the signed-in EMPLOYEE's own tickets from the backend.
   useEffect(() => {
-    if (!user || user.role !== "employee") {
+    if (!user?.id || user.role !== "employee") {
       setMyTickets([]);
       return;
     }
     let cancelled = false;
     setMyTicketsLoading(true);
-    listEmployeeTickets(user.email)
+    listMyTickets()
       .then((list) => {
         if (!cancelled) setMyTickets(list);
       })
@@ -136,11 +145,11 @@ export function SupportProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user?.id, user?.role]);
 
   // Load ALL tickets from the backend when an ADMIN is signed in.
   useEffect(() => {
-    if (!user || user.role !== "admin") {
+    if (!user?.id || user.role !== "admin") {
       setTickets([]);
       return;
     }
@@ -159,29 +168,32 @@ export function SupportProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user?.id, user?.role]);
 
-  const login = useCallback((email: string): Employee => {
-    const trimmed = email.trim().toLowerCase();
-    const account: Employee =
-      mockAdmins.find((a) => a.email === trimmed) ??
-      (trimmed === mockEmployee.email ? mockEmployee : { ...mockEmployee, email: trimmed, name: nameFromEmail(trimmed) });
-    setUser(account);
-    writeStorage(STORAGE_KEYS.session, account);
-    return account;
+  const login = useCallback(async (email: string, password: string): Promise<AuthUser> => {
+    const result = await loginApi(email, password);
+    // Save first so the very next API call (loading tickets) carries the token.
+    saveSession({ token: result.access_token, user: result.user });
+    setUser(result.user);
+    setAuthStatus("authenticated");
+    return result.user;
   }, []);
 
   const logout = useCallback(() => {
+    clearSession();
     setUser(null);
-    writeStorage(STORAGE_KEYS.session, null);
+    setActivity([]);
+    setAuthStatus("unauthenticated");
+  }, []);
+
+  const markSignedOut = useCallback(() => {
+    setUser(null);
+    setActivity([]);
+    setAuthStatus("unauthenticated");
   }, []);
 
   const pushActivity = useCallback((item: ActivityItem) => {
-    setActivity((prev) => {
-      const next = [item, ...prev];
-      writeStorage(STORAGE_KEYS.activity, next);
-      return next;
-    });
+    setActivity((prev) => [item, ...prev]);
   }, []);
 
   // Replace a ticket in BOTH lists with the server-updated version.
@@ -191,21 +203,17 @@ export function SupportProvider({ children }: { children: ReactNode }) {
     setMyTickets(swap);
   }, []);
 
-  // Create a ticket on the backend, then add the REAL returned ticket.
+  // Create a ticket on the backend. The server takes the requester from the
+  // token, so we send only the four ticket fields.
   const addTicket = useCallback(
     async (draft: TicketDraft): Promise<Ticket> => {
-      const requester = user ?? mockEmployee;
       const created = await createTicket({
-        requester_name: requester.name,
-        requester_email: requester.email,
         subject: draft.subject,
         description: draft.description,
         category: draft.category,
         priority: draft.priority,
       });
       setMyTickets((prev) => [created, ...prev]);
-      // If an admin happens to be viewing, also show it in the all-tickets list.
-      setTickets((prev) => [created, ...prev]);
       pushActivity({
         id: createId("act"),
         kind: "ticket-created",
@@ -216,52 +224,49 @@ export function SupportProvider({ children }: { children: ReactNode }) {
       });
       return created;
     },
-    [user, pushActivity],
+    [pushActivity],
   );
 
-  // ADMIN: assign to an IT admin (looked up by email from the admin list).
-  // The UI calls this fire-and-forget (like the mock did); we do the async
-  // backend call internally and update state with the server response.
+  // ADMIN: assign to the signed-in admin (the server reads who from the token).
   const assignTicket = useCallback(
-    (id: string, adminEmail: string) => {
+    (id: string) => {
       const ticket = tickets.find((t) => t.id === id);
-      const admin = mockAdmins.find((a) => a.email === adminEmail);
-      if (!ticket || !admin || ticket.status === "Resolved" || ticket.assigneeEmail === admin.email) return;
+      if (!ticket || ticket.status === "Resolved") return;
       (async () => {
         try {
-          const updated = await assignTicketApi(id, admin.name, admin.email);
+          const updated = await assignTicketApi(id);
           applyTicketUpdate(updated);
           pushActivity({
             id: createId("act"),
             kind: "ticket-update",
             recipientEmail: ticket.requesterEmail,
-            title: `${id} assigned to ${admin.name}`,
-            description: `${admin.name} from IT is now working on "${ticket.subject}".`,
+            title: `${id} assigned to ${updated.assigneeName ?? "IT"}`,
+            description: `${updated.assigneeName ?? "IT"} is now working on "${ticket.subject}".`,
             createdAt: new Date().toISOString(),
           });
         } catch {
-          // On failure, leave state unchanged. A toast/error UI could go here.
+          // On failure, leave state unchanged. 401/403 are handled globally.
         }
       })();
     },
     [tickets, applyTicketUpdate, pushActivity],
   );
 
-  // ADMIN: resolve a ticket. The signed-in admin is credited as the resolver.
+  // ADMIN: resolve a ticket (the server credits the signed-in admin).
   const resolveTicket = useCallback(
     (id: string) => {
       const ticket = tickets.find((t) => t.id === id);
-      if (!ticket || !user || ticket.status === "Resolved") return;
+      if (!ticket || ticket.status === "Resolved") return;
       (async () => {
         try {
-          const updated = await resolveTicketApi(id, user.name, user.email);
+          const updated = await resolveTicketApi(id);
           applyTicketUpdate(updated);
           pushActivity({
             id: createId("act"),
             kind: "ticket-update",
             recipientEmail: ticket.requesterEmail,
             title: `${id} was resolved`,
-            description: `${user.name} resolved "${ticket.subject}".`,
+            description: `${updated.assigneeName ?? "IT"} resolved "${ticket.subject}".`,
             createdAt: new Date().toISOString(),
           });
         } catch {
@@ -269,11 +274,10 @@ export function SupportProvider({ children }: { children: ReactNode }) {
         }
       })();
     },
-    [tickets, user, applyTicketUpdate, pushActivity],
+    [tickets, applyTicketUpdate, pushActivity],
   );
 
-  // ADMIN: set a ticket to any status via the dropdown. Fire-and-forget like
-  // the others; updates state with the server response.
+  // ADMIN: set a ticket to any status via the dropdown.
   const setTicketStatus = useCallback(
     (id: string, status: TicketStatus) => {
       const ticket = tickets.find((t) => t.id === id) ?? myTickets.find((t) => t.id === id);
@@ -305,6 +309,7 @@ export function SupportProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<SupportContextValue>(
     () => ({
+      authStatus,
       hydrated,
       user,
       tickets,
@@ -312,15 +317,31 @@ export function SupportProvider({ children }: { children: ReactNode }) {
       myTickets,
       myTicketsLoading,
       activity: visibleActivity,
-      admins: mockAdmins,
       login,
       logout,
+      markSignedOut,
       addTicket,
       assignTicket,
       resolveTicket,
       setTicketStatus,
     }),
-    [hydrated, user, tickets, ticketsLoading, myTickets, myTicketsLoading, visibleActivity, login, logout, addTicket, assignTicket, resolveTicket, setTicketStatus],
+    [
+      authStatus,
+      hydrated,
+      user,
+      tickets,
+      ticketsLoading,
+      myTickets,
+      myTicketsLoading,
+      visibleActivity,
+      login,
+      logout,
+      markSignedOut,
+      addTicket,
+      assignTicket,
+      resolveTicket,
+      setTicketStatus,
+    ],
   );
 
   return <SupportContext.Provider value={value}>{children}</SupportContext.Provider>;
@@ -333,4 +354,3 @@ export function useSupport(): SupportContextValue {
   }
   return context;
 }
-

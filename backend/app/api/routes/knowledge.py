@@ -18,8 +18,9 @@ same title updates that document instead of creating a duplicate.
 import io
 
 import docx
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
+from app.api.dependencies import require_admin
 from app.schemas.knowledge import (
     IngestionResultResponse,
     KnowledgeDocumentResponse,
@@ -27,7 +28,11 @@ from app.schemas.knowledge import (
 )
 from app.services import knowledge_service
 
-router = APIRouter(prefix="/knowledge", tags=["knowledge"])
+router = APIRouter(
+    prefix="/knowledge",
+    tags=["knowledge"],
+    dependencies=[Depends(require_admin)],
+)
 
 
 @router.post("", response_model=IngestionResultResponse, status_code=status.HTTP_201_CREATED)

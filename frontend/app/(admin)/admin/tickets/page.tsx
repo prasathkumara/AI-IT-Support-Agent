@@ -25,7 +25,7 @@ const assignmentOptions: { value: AssignmentFilter; label: string }[] = [
 ];
 
 function AllTickets() {
-  const { user, tickets, admins, assignTicket, resolveTicket } = useSupport();
+  const { user, tickets, assignTicket, resolveTicket } = useSupport();
   const searchParams = useSearchParams();
   const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
   const [status, setStatus] = useState<StatusFilter>("All");
@@ -112,7 +112,7 @@ function AllTickets() {
 
       <TicketList
         tickets={filtered}
-        adminActions={{ admins, onAssign: assignTicket, onResolve: resolveTicket }}
+        adminActions={{ currentUserEmail: user?.email ?? "", onAssign: assignTicket, onResolve: resolveTicket }}
         ticketHref={(id) => `/admin/tickets/${id}`}
         empty={<EmptyState className="py-16" title="No matching tickets" description="Try a different search or status filter." />}
       />

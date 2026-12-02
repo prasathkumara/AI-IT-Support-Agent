@@ -2,9 +2,12 @@
 
 // AppShell — the signed-in frame (sidebar + header + page content).
 //
-// It also acts as a simple client-side route guard: once localStorage has been
-// read, visitors without a simulated session are sent to /login, and signed-in
-// users on the other role's pages are sent to their own home page.
+// It also acts as a client-side route guard driven by `authStatus`:
+//   restoring       -> spinner only (we are still asking the server about the token)
+//   unauthenticated -> go to /login, spinner only
+//   wrong role      -> go to this user's own home page, spinner only
+//   otherwise       -> render the shell
+// Real security is enforced by the backend; this just avoids showing the wrong UI.
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
@@ -17,17 +20,19 @@ import { Sidebar } from "./Sidebar";
 
 export function AppShell({ role, children }: { role: UserRole; children: ReactNode }) {
   const router = useRouter();
-  const { hydrated, user } = useSupport();
+  const { authStatus, user } = useSupport();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const closeMobileNav = useCallback(() => setMobileNavOpen(false), []);
 
-  useEffect(() => {
-    if (!hydrated) return;
-    if (!user) router.replace("/login");
-    else if (user.role !== role) router.replace(homePathFor(user.role));
-  }, [hydrated, user, role, router]);
+  const roleMismatch = authStatus === "authenticated" && user !== null && user.role !== role;
 
-  if (!hydrated || !user || user.role !== role) {
+  // Redirects are side effects, so they live in useEffect, not in render.
+  useEffect(() => {
+    if (authStatus === "unauthenticated") router.replace("/login");
+    else if (roleMismatch && user) router.replace(homePathFor(user.role));
+  }, [authStatus, roleMismatch, user, router]);
+
+  if (authStatus !== "authenticated" || !user || roleMismatch) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <Spinner label="Loading your workspace" />

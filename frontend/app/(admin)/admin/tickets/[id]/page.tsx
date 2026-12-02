@@ -8,7 +8,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import type { ReactNode } from "react";
 
-import { AssignSelect } from "@/components/tickets/TicketList";
+import { AssignControl } from "@/components/tickets/TicketList";
 import { Avatar } from "@/components/ui/Avatar";
 import { buttonClasses } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -37,7 +37,7 @@ const backLink = (
 
 export default function AdminTicketDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { user, tickets, admins, assignTicket, resolveTicket, setTicketStatus } = useSupport();
+  const { user, tickets, assignTicket, resolveTicket, setTicketStatus } = useSupport();
   const ticket = tickets.find((t) => t.id === id);
 
   if (!ticket) {
@@ -61,7 +61,7 @@ export default function AdminTicketDetailPage() {
   }
 
   const done = ticket.status === "Resolved" || ticket.status === "Closed";
-  const actions = { admins, onAssign: assignTicket, onResolve: resolveTicket };
+  const actions = { currentUserEmail: user?.email ?? "", onAssign: assignTicket, onResolve: resolveTicket };
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -130,21 +130,8 @@ export default function AdminTicketDetailPage() {
           <div className="mt-4">
             <p className="text-sm font-medium text-ink">Assigned to</p>
             <div className="mt-1.5">
-              <AssignSelect
-                ticket={ticket}
-                actions={actions}
-                className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-ink focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100"
-              />
+              <AssignControl ticket={ticket} actions={actions} />
             </div>
-            {user && ticket.assigneeEmail !== user.email && (
-              <button
-                type="button"
-                onClick={() => assignTicket(ticket.id, user.email)}
-                className="mt-2 text-sm font-medium text-brand-600 hover:underline"
-              >
-                Assign to me
-              </button>
-            )}
           </div>
 
           <dl className="mt-4 divide-y divide-slate-100 border-t border-slate-100">

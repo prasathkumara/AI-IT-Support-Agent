@@ -22,15 +22,14 @@ from app.models.ticket import TicketCategory, TicketPriority, TicketStatus
 class TicketCreateRequest(BaseModel):
     """What a client sends to raise a new ticket.
 
-    `requester_name` / `requester_email` identify who is raising it — the
-    frontend fills these from the signed-in user (until real auth exists).
+    The requester (name and email) is NOT sent by the client. The server takes
+    it from the signed-in user's token, so nobody can raise a ticket as someone
+    else.
     `category` and `priority` default to the same values as the model if the
     client omits them. `subject` and `description` are required and must be
     non-empty (min_length=1 rejects blank strings before our code runs).
     """
 
-    requester_name: str = Field(..., min_length=1, description="Name of the employee raising the ticket.")
-    requester_email: str = Field(..., min_length=1, description="Email of the employee raising the ticket.")
     subject: str = Field(..., min_length=1, description="Short summary of the issue.")
     description: str = Field(..., min_length=1, description="Full description of the issue.")
     category: TicketCategory = TicketCategory.OTHER
@@ -56,30 +55,6 @@ class TicketResponse(BaseModel):
     assignee_email: str | None = None
     resolved_at: datetime | None = None
     created_at: datetime
-
-
-class TicketAssignRequest(BaseModel):
-    """What an admin sends to assign a ticket to an IT staff member.
-
-    The backend trusts these values (there is no backend admin model yet — that
-    comes with the auth phase). The frontend fills them from its known admin
-    list. Both are required and non-empty.
-    """
-
-    assignee_name: str = Field(..., min_length=1, description="Name of the IT admin to assign.")
-    assignee_email: str = Field(..., min_length=1, description="Email of the IT admin to assign.")
-
-
-class TicketResolveRequest(BaseModel):
-    """Optional details about who resolved a ticket.
-
-    If the ticket is unassigned, the service credits this resolver as the
-    assignee. Both fields are optional — resolving without a resolver still
-    works (the ticket just keeps whatever assignee it already had).
-    """
-
-    resolver_name: str | None = None
-    resolver_email: str | None = None
 
 
 class TicketStatusRequest(BaseModel):
