@@ -51,3 +51,13 @@ class SendMessageRequest(BaseModel):
     """
 
     content: str
+
+
+class HistorySummaryResponse(BaseModel):
+    """One lightweight entry in the chat history list (no messages)."""
+
+    id: str
+    title: str
+    preview: str
+    message_count: int
+    updated_at: datetime

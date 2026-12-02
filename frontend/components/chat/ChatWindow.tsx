@@ -8,7 +8,7 @@ import { useEffect, useRef } from "react";
 
 import { BotAvatar } from "@/components/illustrations/BotAvatar";
 import { Button } from "@/components/ui/Button";
-import { useSupportChat } from "@/hooks/useSupportChat";
+import type { useSupportChat } from "@/hooks/useSupportChat";
 
 import { ChatInput, type ChatInputHandle } from "./ChatInput";
 import { ChatMessage, TypingIndicator } from "./ChatMessage";
@@ -16,14 +16,15 @@ import { CreateTicketConfirmation } from "./CreateTicketConfirmation";
 import { ResolutionActions } from "./ResolutionActions";
 
 interface ChatWindowProps {
+  /** The conversation state/actions. Owned by the page so siblings (e.g. the history panel) can share it. */
+  chat: ReturnType<typeof useSupportChat>;
   userName: string;
   /** A question to send automatically (from a topic card or the header search). */
   initialQuestion?: string;
   onInitialQuestionHandled?: () => void;
 }
 
-export function ChatWindow({ userName, initialQuestion, onInitialQuestionHandled }: ChatWindowProps) {
-  const chat = useSupportChat();
+export function ChatWindow({ chat, userName, initialQuestion, onInitialQuestionHandled }: ChatWindowProps) {
   const { messages, phase, isTyping, draft, isCreatingTicket, sendMessage } = chat;
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<ChatInputHandle>(null);

@@ -298,6 +298,33 @@ export function sendChatMessage(
   );
 }
 
+// One row in the chat history list: a short summary, no full messages.
+// Mirrors backend HistorySummaryResponse (app/schemas/conversation.py).
+export interface HistorySummary {
+  id: string;
+  title: string;
+  preview: string;
+  message_count: number;
+  updated_at: string;
+}
+
+/**
+ * List the signed-in user's non-empty conversations, newest-updated first.
+ * Mirrors: GET /conversations/history
+ */
+export function getConversationHistory(): Promise<HistorySummary[]> {
+  return apiFetch<HistorySummary[]>("/conversations/history");
+}
+
+/** Fetch one conversation's full messages by id. Mirrors: GET /conversations/{id} */
+export function getConversation(
+  conversationId: string,
+): Promise<ApiConversation> {
+  return apiFetch<ApiConversation>(
+    `/conversations/${encodeURIComponent(conversationId)}`,
+  );
+}
+
 /** Convenience: pull just the assistant's latest reply text from a conversation. */
 export function latestAssistantReply(conversation: ApiConversation): string {
   for (let i = conversation.messages.length - 1; i >= 0; i--) {

@@ -26,6 +26,7 @@ import {
 } from "@/data/mock-ai-responses";
 import {
   createConversation,
+  getConversation,
   latestAssistantReply,
   sendChatMessage,
   ApiError,
@@ -77,6 +78,15 @@ export function useSupportChat() {
   // opened-but-unused chat does not create an empty conversation. Reset on "New chat".
   const conversationId = useRef<string | null>(null);
 
+  // State twin of the ref above. Changing a ref does not re-render, but the
+  // History Panel must highlight the current item, so it reads this state.
+  const [activeConversationId, setActiveConversationId] = useState<
+    string | null
+  >(null);
+
+  // Counts AI replies received; the page uses it to refresh the history list.
+  const [replyCount, setReplyCount] = useState(0);
+
   // Bumped on "New chat" so a reply arriving late for an old conversation is dropped.
   const turnId = useRef(0);
 
@@ -90,6 +100,7 @@ export function useSupportChat() {
     if (conversationId.current) return conversationId.current;
     const convo = await createConversation();
     conversationId.current = convo.id;
+    setActiveConversationId(convo.id);
     return convo.id;
   }, []);
 
@@ -123,6 +134,7 @@ export function useSupportChat() {
             { role: "assistant", content: resolutionQuestion },
           );
           setPhase("awaiting-resolution");
+          setReplyCount((n) => n + 1);
         } catch (error) {
           if (id !== turnId.current) return;
           setIsTyping(false);
@@ -229,6 +241,7 @@ export function useSupportChat() {
   const newChat = useCallback(() => {
     turnId.current += 1;
     conversationId.current = null; // start a fresh backend conversation next time
+    setActiveConversationId(null);
     activeIssue.current = null;
     setIsTyping(false);
     setIsCreatingTicket(false);
@@ -237,7 +250,41 @@ export function useSupportChat() {
     setMessages([greeting()]);
   }, []);
 
+  // Load a saved conversation into the chat. Nothing is changed unless the
+  // fetch succeeds, so a failure leaves the current chat exactly as it was.
+  const openConversation = useCallback(
+    async (
+      id: string,
+    ): Promise<{ ok: true } | { ok: false; status?: number }> => {
+      if (isTyping || isCreatingTicket) return { ok: false };
+      const turn = ++turnId.current; // invalidates any reply in flight for the old chat
+      try {
+        const conversation = await getConversation(id);
+        if (turn !== turnId.current) return { ok: false };
+        conversationId.current = id;
+        setActiveConversationId(id);
+        setDraft(null);
+        setPhase("idle");
+        activeIssue.current = null;
+        setMessages(
+          conversation.messages.map((m) =>
+            makeMessage({ role: m.role, content: m.content }),
+          ),
+        );
+        return { ok: true };
+      } catch (error) {
+        if (turn !== turnId.current) return { ok: false };
+        const status = error instanceof ApiError ? error.status : undefined;
+        return { ok: false, status };
+      }
+    },
+    [isCreatingTicket, isTyping],
+  );
+
   return {
+    activeConversationId,
+    openConversation,
+    replyCount,
     messages,
     phase,
     isTyping,

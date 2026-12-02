@@ -104,6 +104,27 @@ def list_by_employee(employee_id: str, limit: int = 50) -> list[Conversation]:
     return [_document_to_model(doc) for doc in cursor]
 
 
+def list_history_by_employee(employee_id: str, limit: int = 50) -> list[Conversation]:
+    """Return one employee's NON-EMPTY conversations, most recently active first.
+
+    Read-only. Differs from `list_by_employee` in two ways: it skips
+    conversations with no messages, and it sorts by `updated_at` (last
+    activity) instead of `created_at`.
+
+    NEW CONCEPT: "messages.0": {"$exists": True}
+        MongoDB lets you address array items by index in a dotted path.
+        "messages.0" is the first item of `messages`, so this filter only
+        matches documents whose array has at least one element.
+    """
+    cursor = (
+        _collection()
+        .find({"employee_id": employee_id, "messages.0": {"$exists": True}})
+        .sort("updated_at", -1)
+        .limit(limit)
+    )
+    return [_document_to_model(doc) for doc in cursor]
+
+
 def add_message(conversation_id: str, message: Message) -> Conversation | None:
     """Append one message to a conversation and bump its updated_at time.
 

@@ -15,16 +15,21 @@ NEW CONCEPT: ownership
 These endpoints:
   POST /conversations                 -> create a conversation for the caller
   GET  /conversations                 -> list the caller's conversations
+  GET  /conversations/history         -> lightweight summaries of the caller's chats
   GET  /conversations/{id}            -> fetch one of the caller's conversations
   POST /conversations/{id}/messages   -> chat in one of the caller's conversations
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.ai.llm.claude import ClaudeError
 from app.api.dependencies import require_any_role
 from app.models.user import User
-from app.schemas.conversation import ConversationResponse, SendMessageRequest
+from app.schemas.conversation import (
+    ConversationResponse,
+    HistorySummaryResponse,
+    SendMessageRequest,
+)
 from app.services import conversation_service
 
 # prefix="/conversations" means every route below starts with /conversations,
@@ -55,6 +60,19 @@ def list_conversations(
     """List the caller's own conversations, newest first."""
     conversations = conversation_service.list_conversations(user.email)
     return [ConversationResponse(**c.model_dump()) for c in conversations]
+
+
+# NOTE: this MUST stay above "/{conversation_id}". FastAPI matches routes in
+# the order they are declared, so otherwise "history" would be treated as a
+# conversation id.
+@router.get("/history", response_model=list[HistorySummaryResponse])
+def get_conversation_history(
+    limit: int = Query(default=50, ge=1, le=100),
+    user: User = Depends(require_any_role),
+) -> list[HistorySummaryResponse]:
+    """List the caller's non-empty conversations as lightweight summaries."""
+    summaries = conversation_service.list_conversation_history(user.email, limit=limit)
+    return [HistorySummaryResponse(**s.model_dump()) for s in summaries]
 
 
 @router.get("/{conversation_id}", response_model=ConversationResponse)

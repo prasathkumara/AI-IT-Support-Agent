@@ -56,3 +56,17 @@ class Conversation(BaseModel):
     messages: list[Message] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class HistorySummary(BaseModel):
+    """A lightweight, message-free view of a conversation for the history list.
+
+    Built by the service layer from a full `Conversation`. Internal shape only;
+    the HTTP-facing version is `HistorySummaryResponse` in app/schemas.
+    """
+
+    id: str
+    title: str
+    preview: str
+    message_count: int
+    updated_at: datetime

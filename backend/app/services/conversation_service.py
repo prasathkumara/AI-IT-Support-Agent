@@ -14,7 +14,7 @@ WHY separate from the route?
 """
 
 from app.ai.agent.graph import run_agent
-from app.models.conversation import Conversation, Message
+from app.models.conversation import Conversation, HistorySummary, Message
 from app.repositories import conversation_repository
 
 
@@ -75,3 +75,48 @@ def send_message(
     return conversation_repository.add_message(
         conversation_id, Message(role="assistant", content=reply_text)
     )
+
+
+def _normalize(text: str) -> str:
+    """Collapse every run of whitespace into one space and trim the ends."""
+    return " ".join(text.split())
+
+
+def _shorten(normalized_text: str, max_length: int) -> str:
+    """Cut text to `max_length` characters, adding "…" only if something was cut."""
+    if len(normalized_text) <= max_length:
+        return normalized_text
+    return normalized_text[:max_length] + "…"
+
+
+def _to_summary(conversation: Conversation) -> HistorySummary:
+    """Turn a full Conversation into a lightweight history entry (no messages)."""
+    messages = conversation.messages
+    first_user_message = next((m for m in messages if m.role == "user"), None)
+    title = (
+        _shorten(_normalize(first_user_message.content), 60)
+        if first_user_message is not None
+        else "Untitled conversation"
+    )
+    preview = _shorten(_normalize(messages[-1].content), 100) if messages else ""
+    return HistorySummary(
+        id=conversation.id,
+        title=title,
+        preview=preview,
+        message_count=len(messages),
+        updated_at=conversation.updated_at,
+    )
+
+
+def list_conversation_history(owner_email: str, limit: int = 50) -> list[HistorySummary]:
+    """List the caller's non-empty conversations as lightweight summaries.
+
+    The repository returns only this owner's conversations that have at least
+    one message, most recently active first. We convert each one into a
+    HistorySummary (title, preview, count, updated_at) so the response never
+    carries the full message list.
+    """
+    conversations = conversation_repository.list_history_by_employee(
+        owner_email, limit=limit
+    )
+    return [_to_summary(c) for c in conversations]
