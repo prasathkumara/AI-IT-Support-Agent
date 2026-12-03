@@ -1,6 +1,7 @@
-// End-to-end tests of the employee support journey:
-//   Login -> Dashboard -> AI Support -> describe issue -> AI answer
+﻿// End-to-end tests of the employee support journey:
+//   Login -> AI Support (the landing page) -> describe issue -> AI answer
 //   -> resolve OR escalate to a ticket -> dashboard counts update.
+// The dashboard is no longer in the navigation, so tests open it by URL.
 //
 // New concept: these tests used to rely on a simulated login and a mock AI
 // that lived inside the frontend. Both are now real backend features, so the
@@ -127,6 +128,9 @@ async function mockBackend(
       if (method === "GET" && path === "/auth/me") {
         return fulfill(200, EMPLOYEE);
       }
+      if (method === "GET" && path === "/conversations/history") {
+        return fulfill(200, []);
+      }
       if (method === "GET" && path === "/tickets") {
         return fulfill(200, state.tickets);
       }
@@ -196,17 +200,17 @@ async function signIn(page: Page) {
   await page.getByLabel("Work email").fill(EMPLOYEE.email);
   await page.getByLabel("Password").fill("Passw0rdOK");
   await page.getByRole("button", { name: /^Sign in/ }).click();
-  await expect(page).toHaveURL(/\/dashboard$/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/ai-support$/, { timeout: 30_000 });
 }
 
 const stat = (page: Page, label: string) => page.getByTestId(`stat-${label}`);
 
 /**
- * Go to the dashboard without a full page reload (keeps in-memory state such
- * as the activity feed). The sidebar logo links to the role's home page.
+ * Open the dashboard by URL. The chat page has no link to it, and the
+ * signed-in session is restored from localStorage after the reload.
  */
-async function goToDashboardInApp(page: Page) {
-  await page.locator('aside a[href="/dashboard"]').first().click();
+async function openDashboard(page: Page) {
+  await page.goto("/dashboard");
   await expect(page).toHaveURL(/\/dashboard$/);
 }
 
@@ -214,12 +218,16 @@ async function goToDashboardInApp(page: Page) {
 // Tests
 // ---------------------------------------------------------------------------
 
-test("sign in lands on the dashboard with the user's own ticket counts", async ({
+test("sign in lands on AI Support; the dashboard shows the user's own ticket counts", async ({
   page,
 }) => {
   await mockBackend(page);
   await signIn(page);
+  await expect(
+    page.getByRole("heading", { name: "How can I help you today?" }),
+  ).toBeVisible();
 
+  await openDashboard(page);
   await expect(page.getByRole("heading", { name: /Alex!/ })).toBeVisible();
   await expect(stat(page, "Total tickets")).toHaveText("3");
   await expect(stat(page, "Open")).toHaveText("1");
@@ -235,13 +243,10 @@ test("resolving an issue with the AI does not create a ticket", async ({
   });
   await signIn(page);
 
-  await page
-    .getByRole("link", { name: /Chat with AI/ })
-    .first()
-    .click();
-  // The first visit to a page makes `next dev` compile it, so allow extra time.
-  await expect(page).toHaveURL(/\/ai-support$/, { timeout: 30_000 });
-  await expect(page.getByRole("heading", { name: "AI Support" })).toBeVisible();
+  // Employees land on the chat; no navigation is needed.
+  await expect(
+    page.getByRole("heading", { name: "How can I help you today?" }),
+  ).toBeVisible();
 
   const input = page.getByLabel("Message the AI assistant");
   await input.fill("I forgot my password");
@@ -259,7 +264,7 @@ test("resolving an issue with the AI does not create a ticket", async ({
   await page.getByRole("button", { name: "Start a new chat" }).click();
   await expect(page.getByText(/glad that fixed it/)).toHaveCount(0);
 
-  await goToDashboardInApp(page);
+  await openDashboard(page);
   await expect(stat(page, "Total tickets")).toHaveText("3");
   expect(state.createdTicketBodies).toHaveLength(0);
 });
@@ -271,6 +276,7 @@ test("topic card escalates to a confirmed ticket that updates the dashboard", as
     aiReply: "Check the portal address is **vpn.contoso.com** and retry.",
   });
   await signIn(page);
+  await openDashboard(page);
   await expect(stat(page, "Total tickets")).toHaveText("3");
   await expect(stat(page, "Open")).toHaveText("1");
 
@@ -349,19 +355,36 @@ test("a failing AI call shows an apology and suggested topics, not resolution bu
   );
 });
 
-test("the employee sidebar offers AI Support, Create Ticket and My Tickets", async ({
+test("the main nav links Home, AI Support, Create Ticket and My Tickets", async ({
   page,
 }) => {
   await mockBackend(page);
   await signIn(page);
 
+  // The chat page has no Main nav until the logo toggle opens the modules view.
   const nav = page.getByRole("navigation", { name: "Main" });
-  await expect(nav.getByRole("link")).toHaveText([
+  await expect(nav).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Switch between chats and modules" })
+    .click();
+  await expect(nav.getByRole("listitem")).toHaveText([
+    "Home",
     "AI Support",
     "Create Ticket",
     "My Tickets",
   ]);
-
   await nav.getByRole("link", { name: "My Tickets" }).click();
   await expect(page).toHaveURL(/\/tickets$/);
+
+  // Other employee pages keep the app shell with four links.
+  await expect(nav.getByRole("link")).toHaveText([
+    "Home",
+    "AI Support",
+    "Create Ticket",
+    "My Tickets",
+  ]);
+  await nav.getByRole("link", { name: "Home" }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await nav.getByRole("link", { name: "AI Support" }).click();
+  await expect(page).toHaveURL(/\/ai-support$/);
 });

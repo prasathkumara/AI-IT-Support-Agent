@@ -19,6 +19,7 @@ export interface NavItem {
 }
 
 const employeeNavItems: NavItem[] = [
+  { label: "Home", href: "/dashboard", icon: LayoutDashboard },
   { label: "AI Support", href: "/ai-support", icon: Bot },
   { label: "Create Ticket", href: "/tickets/new", icon: PlusCircle },
   // exact: otherwise /tickets/new would also highlight "My Tickets".

@@ -1,6 +1,6 @@
-"use client";
+﻿"use client";
 
-// HistoryPanel — list of the user's past conversations. Owns its own fetch
+// HistoryPanel â€” list of the user's past conversations. Owns its own fetch
 // state; the parent only supplies which chat is active, whether clicks are
 // disabled, and a refreshToken to force a refetch.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Spinner } from "@/components/ui/Spinner";
 import { getConversationHistory, type HistorySummary } from "@/lib/api";
-import { cn, formatRelative } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 interface HistoryPanelProps {
   activeConversationId: string | null;
@@ -20,6 +20,23 @@ interface HistoryPanelProps {
   openError?: string | null;
 }
 
+const GROUP_ORDER = ["Today", "Yesterday", "Previous 7 days", "Older"] as const;
+
+// Buckets conversations by the LOCAL calendar day of updated_at. Keeps the
+// server's order (newest first) inside each bucket and drops empty buckets.
+function groupByDate(items: HistorySummary[]): { label: string; items: HistorySummary[] }[] {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const DAY = 24 * 60 * 60 * 1000;
+  const buckets = new Map<string, HistorySummary[]>(GROUP_ORDER.map((l) => [l, []]));
+  for (const item of items) {
+    const t = new Date(item.updated_at).getTime();
+    const label =
+      t >= startOfToday ? "Today" : t >= startOfToday - DAY ? "Yesterday" : t >= startOfToday - 7 * DAY ? "Previous 7 days" : "Older";
+    buckets.get(label)!.push(item);
+  }
+  return GROUP_ORDER.map((label) => ({ label, items: buckets.get(label)! })).filter((g) => g.items.length > 0);
+}
 export function HistoryPanel({
   activeConversationId,
   disabled,
@@ -62,18 +79,18 @@ export function HistoryPanel({
 
   const firstLoad = items === null && loading;
 
-  return (
-    <section aria-label="Conversation history" className="flex h-full flex-col">
-      <h2 className="px-4 pb-2 pt-4 text-sm font-semibold text-ink">History</h2>
+  const groups = items ? groupByDate(items) : [];
 
+  return (
+    <section aria-label="Conversation history" className="flex h-full min-h-0 flex-col">
       {openError && (
-        <p role="alert" className="mx-4 mb-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+        <p role="alert" className="mx-3 mb-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
           {openError}
         </p>
       )}
 
       {error && (
-        <div role="alert" className="mx-4 mb-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div role="alert" className="mx-3 mb-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
           <p>{error}</p>
           <Button variant="secondary" size="sm" className="mt-2" onClick={() => void load()} disabled={loading}>
             Retry
@@ -94,35 +111,36 @@ export function HistoryPanel({
         />
       )}
 
-      {items !== null && items.length > 0 && (
-        <ul className="flex-1 space-y-1 overflow-y-auto px-2 pb-2">
-          {items.map((item) => {
-            const active = item.id === activeConversationId;
-            return (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  disabled={disabled}
-                  aria-current={active ? "true" : undefined}
-                  onClick={() => onSelect(item.id)}
-                  className={cn(
-                    "w-full rounded-xl border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-                    active
-                      ? "border-brand-300 bg-brand-50"
-                      : "border-transparent hover:border-brand-200 hover:bg-slate-50",
-                  )}
-                >
-                  <span className="block truncate text-sm font-medium text-ink">{item.title}</span>
-                  <span className="mt-0.5 block truncate text-xs text-ink-muted">{item.preview}</span>
-                  <span className="mt-1 block text-xs text-ink-subtle">
-                    {item.message_count} {item.message_count === 1 ? "message" : "messages"} ·{" "}
-                    {formatRelative(item.updated_at)}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+      {groups.length > 0 && (
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-2 pb-2">
+          {groups.map((group) => (
+            <div key={group.label}>
+              <h3 className="px-3 pb-1 text-xs font-semibold text-ink-subtle">{group.label}</h3>
+              <ul className="space-y-0.5">
+                {group.items.map((item) => {
+                  const active = item.id === activeConversationId;
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        aria-current={active ? "true" : undefined}
+                        title={item.title}
+                        onClick={() => onSelect(item.id)}
+                        className={cn(
+                          "block w-full truncate rounded-lg px-3 py-2 text-left text-sm text-ink transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+                          active ? "bg-slate-200 font-medium" : "hover:bg-slate-200/60",
+                        )}
+                      >
+                        {item.title}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </div>
       )}
     </section>
   );

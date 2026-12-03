@@ -6,91 +6,12 @@
 // For employees the search box doubles as an "ask the AI" entry point:
 // submitting it opens AI Support with the text as the first question. For the
 // IT admin it searches all tickets instead.
-import { ChevronDown, LogOut, Menu, Search } from "lucide-react";
+import { Menu, Search } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 
-import { Avatar } from "@/components/ui/Avatar";
 import { useSupport } from "@/context/SupportContext";
-import { cn } from "@/lib/utils";
-
-function roleLabel(role: string): string {
-  return role === "admin" ? "Admin" : "Employee";
-}
-
-function ProfileMenu() {
-  const router = useRouter();
-  const { user, logout } = useSupport();
-  const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  // Close on outside click or Escape.
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (e: PointerEvent) => {
-      if (!containerRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  if (!user) return null;
-
-  return (
-    <div ref={containerRef} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label="Open profile menu"
-        className="flex items-center gap-2 rounded-xl p-1 pr-2 transition-colors hover:bg-slate-100"
-      >
-        <Avatar name={user.name} />
-        <span className="hidden text-left leading-tight sm:block">
-          <span className="block text-sm font-medium text-ink">{user.name}</span>
-          <span className="block text-xs text-ink-subtle">{roleLabel(user.role)}</span>
-        </span>
-        <ChevronDown className={cn("hidden h-4 w-4 text-ink-subtle transition-transform sm:block", open && "rotate-180")} aria-hidden="true" />
-      </button>
-
-      {open && (
-        <div
-          role="menu"
-          className="absolute right-0 z-30 mt-2 w-64 animate-fade-in-up rounded-2xl border border-slate-200 bg-white p-2 shadow-card-hover"
-        >
-          <div className="flex items-center gap-3 border-b border-slate-100 px-3 pb-3 pt-2">
-            <Avatar name={user.name} className="h-10 w-10 text-sm" />
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-ink">{user.name}</p>
-              <p className="truncate text-xs text-ink-subtle">{user.email}</p>
-              <p className="truncate text-xs font-medium text-brand-700">{roleLabel(user.role)}</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              logout();
-              router.replace("/login");
-            }}
-            className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-rose-600 hover:bg-rose-50"
-          >
-            <LogOut className="h-4 w-4" aria-hidden="true" />
-            Sign out
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
+import { ProfileMenu } from "./ProfileMenu";
 
 export function Header({ onMenuClick }: { onMenuClick: () => void }) {
   const router = useRouter();

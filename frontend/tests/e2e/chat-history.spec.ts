@@ -1,5 +1,5 @@
-// End-to-end tests of the History Panel on the AI Support page: the list, the
-// loading indicator, the empty state, and the error state with Retry.
+﻿// End-to-end tests of the chat sidebar history on the AI Support page: the list,
+// the loading indicator, the empty state, and the error state with Retry.
 //
 // New concept: `page.route(...)` intercepts the requests the browser sends to
 // the API and answers them with canned data, so these tests need no FastAPI
@@ -47,8 +47,8 @@ function ago(minutesAgo: number): string {
   return new Date(Date.now() - minutesAgo * 60_000).toISOString();
 }
 
-// Newest first, as the real endpoint returns them. Counts of 1 and 2 cover
-// both the singular and the plural wording.
+// Newest first, as the real endpoint returns them. The sidebar shows titles
+// only, grouped by date.
 const SUMMARIES: Summary[] = [
   {
     id: "conv-3",
@@ -148,20 +148,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Work email").fill(EMPLOYEE.email);
   await page.getByLabel("Password").fill("Passw0rdOK");
   await page.getByRole("button", { name: /^Sign in/ }).click();
-  await expect(page).toHaveURL(/\/dashboard$/, { timeout: 30_000 });
-}
-
-/**
- * Open AI Support through the sidebar (no full reload, so the session stays).
- * The page renders one History Panel per screen width; the default desktop
- * viewport (1280px) shows the always-visible column.
- */
-async function openAiSupport(page: Page) {
-  await page
-    .getByRole("navigation", { name: "Main" })
-    .getByRole("link", { name: "AI Support" })
-    .click();
-  await expect(page).toHaveURL(/\/ai-support/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/ai-support$/, { timeout: 30_000 });
 }
 
 const historyPanel = (page: Page) =>
@@ -171,12 +158,11 @@ const historyPanel = (page: Page) =>
 // Tests
 // ---------------------------------------------------------------------------
 
-test("the list shows title, preview, message count and time in the mocked order", async ({
+test("the list shows only the titles, in the mocked order", async ({
   page,
 }) => {
   await mockBackend(page, (route) => json200(route, SUMMARIES));
   await signIn(page);
-  await openAiSupport(page);
 
   const items = historyPanel(page).getByRole("button");
   await expect(items).toHaveCount(SUMMARIES.length);
@@ -186,22 +172,16 @@ test("the list shows title, preview, message count and time in the mocked order"
   await expect(items.nth(1)).toContainText("Printer offline");
   await expect(items.nth(2)).toContainText("Untitled conversation");
 
-  await expect(items.nth(0)).toContainText(
-    "Check the portal address and retry.",
-  );
-  await expect(items.nth(0)).toContainText("2 messages");
-  await expect(items.nth(0)).toContainText("5m ago");
+  // Titles only: no preview text, message count or relative time.
+  await expect(items.nth(0)).not.toContainText("portal address");
+  await expect(items.nth(0)).not.toContainText("messages");
+  await expect(items.nth(0)).not.toContainText("ago");
 
-  await expect(items.nth(1)).toContainText(
-    "Restart the print spooler service.",
-  );
-  await expect(items.nth(1)).toContainText("4 messages");
-  await expect(items.nth(1)).toContainText("3h ago");
-
-  await expect(items.nth(2)).toContainText("Hello! How can I help?");
-  await expect(items.nth(2)).toContainText("1 message");
-  await expect(items.nth(2)).not.toContainText("1 messages");
-  await expect(items.nth(2)).toContainText("3d ago");
+  // Items are grouped by date. (Only the 3-day-old chat has a stable group;
+  // the other two may fall in "Today" or "Yesterday" depending on the clock.)
+  await expect(
+    historyPanel(page).getByRole("heading", { name: "Previous 7 days" }),
+  ).toBeVisible();
 });
 
 test("a loading indicator shows while the history request is pending", async ({
@@ -217,7 +197,6 @@ test("a loading indicator shows while the history request is pending", async ({
     await json200(route, SUMMARIES);
   });
   await signIn(page);
-  await openAiSupport(page);
 
   await expect(
     historyPanel(page).getByRole("status").filter({
@@ -240,7 +219,6 @@ test("a loading indicator shows while the history request is pending", async ({
 test("an empty history shows the empty state", async ({ page }) => {
   await mockBackend(page, (route) => json200(route, []));
   await signIn(page);
-  await openAiSupport(page);
 
   await expect(
     historyPanel(page).getByText("No previous conversations yet"),
@@ -266,7 +244,6 @@ test("a failed history request shows an error with Retry that recovers", async (
       : json200(route, SUMMARIES),
   );
   await signIn(page);
-  await openAiSupport(page);
 
   const alert = historyPanel(page).getByRole("alert");
   await expect(alert).toBeVisible();
@@ -321,7 +298,12 @@ const SAVED_VPN = [
   },
 ];
 
-const GREETING = /Hi! I'm your AI IT assistant/;
+// The empty state of a new chat (there is no greeting message any more).
+const EMPTY_HEADING = "How can I help you today?";
+const emptyHeading = (page: Page) =>
+  page.getByRole("heading", { name: EMPTY_HEADING });
+const exampleCards = (page: Page) =>
+  page.getByRole("list", { name: "Suggested questions" }).getByRole("button");
 
 /**
  * Mock for the open-and-continue tests:
@@ -408,31 +390,31 @@ const printerItem = (page: Page) =>
   historyPanel(page).getByRole("button", { name: /Printer offline/ });
 const chatLog = (page: Page) => page.getByRole("log");
 
-test("selecting an item shows the saved messages, no greeting or chips, and marks it current", async ({
+test("selecting an item shows the saved messages, no empty state or example cards, and marks it current", async ({
   page,
 }) => {
   await mockChatBackend(page);
   await signIn(page);
-  await openAiSupport(page);
 
-  // Before opening: the fresh chat has the greeting and suggestion chips.
-  await expect(chatLog(page).getByText(GREETING)).toBeVisible();
-  await expect(chatLog(page).getByRole("button").first()).toBeVisible();
+  // Before opening: the fresh chat shows the empty state with five example cards.
+  await expect(emptyHeading(page)).toBeVisible();
+  await expect(exampleCards(page)).toHaveCount(5);
   await expect(historyPanel(page).getByRole("button")).toHaveCount(
     SUMMARIES.length,
   );
 
   await vpnItem(page).click();
 
-  // Saved messages replace the greeting.
+  // Saved messages replace the empty state.
   await expect(
     chatLog(page).getByText("Check the portal address and retry."),
   ).toBeVisible();
   await expect(
     chatLog(page).getByText("My VPN is not connecting", { exact: true }),
   ).toBeVisible();
-  await expect(chatLog(page).getByText(GREETING)).toHaveCount(0);
-  // Suggestion chips are buttons inside the log; there must be none now.
+  await expect(emptyHeading(page)).toHaveCount(0);
+  await expect(exampleCards(page)).toHaveCount(0);
+  // Example cards are buttons inside the log; there must be none now.
   await expect(chatLog(page).getByRole("button")).toHaveCount(0);
 
   // Only the opened item is marked current.
@@ -448,7 +430,6 @@ test("the next message goes to the same conversation id and the resolution quest
 }) => {
   const mock = await mockChatBackend(page);
   await signIn(page);
-  await openAiSupport(page);
 
   await vpnItem(page).click();
   await expect(vpnItem(page)).toHaveAttribute("aria-current", "true");
@@ -477,7 +458,6 @@ test("a 404 when opening shows an error, keeps the current chat, and refreshes t
 }) => {
   const mock = await mockChatBackend(page, 404);
   await signIn(page);
-  await openAiSupport(page);
 
   // Open a good conversation first, so "unchanged" means something.
   await vpnItem(page).click();
@@ -505,7 +485,6 @@ test("history is requested again after an AI reply, and New chat clears the curr
 }) => {
   const mock = await mockChatBackend(page);
   await signIn(page);
-  await openAiSupport(page);
 
   await vpnItem(page).click();
   await expect(vpnItem(page)).toHaveAttribute("aria-current", "true");
@@ -523,7 +502,7 @@ test("history is requested again after an AI reply, and New chat clears the curr
 
   await page.getByRole("button", { name: "New chat", exact: true }).click();
 
-  await expect(chatLog(page).getByText(GREETING)).toBeVisible();
+  await expect(emptyHeading(page)).toBeVisible();
   await expect(historyPanel(page).locator('[aria-current="true"]')).toHaveCount(
     0,
   );
@@ -542,7 +521,6 @@ test("history items are disabled while a reply is pending and enabled afterwards
   });
   await mockChatBackend(page, 200, gate);
   await signIn(page);
-  await openAiSupport(page);
 
   const items = historyPanel(page).getByRole("button");
   await expect(items).toHaveCount(SUMMARIES.length);
@@ -574,7 +552,7 @@ test.describe("at a 600px-wide viewport", () => {
   const drawer = (page: Page) =>
     page.getByRole("dialog", { name: "Conversation history" });
 
-  test("the History button opens the panel and selecting an item closes it", async ({
+  test("the menu button opens the history dialog and selecting an item closes it", async ({
     page,
   }) => {
     await mockChatBackend(page);
@@ -583,7 +561,7 @@ test.describe("at a 600px-wide viewport", () => {
     await page.waitForLoadState("networkidle");
 
     await expect(drawer(page)).toHaveCount(0);
-    await page.getByRole("button", { name: "History", exact: true }).click();
+    await page.getByRole("button", { name: "Open sidebar" }).click();
     await expect(drawer(page)).toBeVisible();
     await expect(
       drawer(page).getByRole("button", { name: /Printer offline/ }),
@@ -604,23 +582,187 @@ test.describe("at a 600px-wide viewport", () => {
     await page.goto("/ai-support");
     await page.waitForLoadState("networkidle");
 
-    await page.getByRole("button", { name: "History", exact: true }).click();
+    await page.getByRole("button", { name: "Open sidebar" }).click();
     await expect(drawer(page)).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(drawer(page)).toHaveCount(0);
   });
 });
 
-test("the employee Sidebar shows exactly three links", async ({ page }) => {
+// ---------------------------------------------------------------------------
+// One sidebar, two views (chats / modules)
+// ---------------------------------------------------------------------------
+
+const logoToggle = (page: Page) =>
+  page.getByRole("button", { name: "Switch between chats and modules" });
+const mainNav = (page: Page) => page.getByRole("navigation", { name: "Main" });
+
+test("the chat page has no app header and no main nav until the logo is clicked", async ({
+  page,
+}) => {
   await mockChatBackend(page);
   await signIn(page);
-  await openAiSupport(page);
 
-  const links = page
-    .getByRole("navigation", { name: "Main" })
-    .getByRole("link");
-  await expect(links).toHaveCount(3);
-  await expect(links.nth(0)).toHaveText("AI Support");
-  await expect(links.nth(1)).toHaveText("Create Ticket");
-  await expect(links.nth(2)).toHaveText("My Tickets");
+  await expect(page.getByRole("banner")).toHaveCount(0);
+  await expect(mainNav(page)).toHaveCount(0);
+  await expect(historyPanel(page)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "New chat", exact: true }),
+  ).toBeVisible();
+  await expect(logoToggle(page)).toHaveAttribute("aria-pressed", "false");
+});
+
+test("the logo toggles between the chats view and the modules view", async ({
+  page,
+}) => {
+  await mockChatBackend(page);
+  await signIn(page);
+
+  await logoToggle(page).click();
+  await expect(logoToggle(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(historyPanel(page)).toHaveCount(0);
+  await expect(mainNav(page)).toBeVisible();
+  // Home, Create Ticket and My Tickets are links; AI Support is a button that
+  // returns to the chats view because the user is already on that page.
+  await expect(mainNav(page).getByRole("listitem")).toHaveText([
+    "Home",
+    "AI Support",
+    "Create Ticket",
+    "My Tickets",
+  ]);
+  await expect(
+    mainNav(page).getByRole("link", { name: "Home" }),
+  ).toHaveAttribute("href", "/dashboard");
+  await expect(
+    mainNav(page).getByRole("link", { name: "Create Ticket" }),
+  ).toHaveAttribute("href", "/tickets/new");
+  await expect(
+    mainNav(page).getByRole("link", { name: "My Tickets" }),
+  ).toHaveAttribute("href", "/tickets");
+
+  await logoToggle(page).click();
+  await expect(logoToggle(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(mainNav(page)).toHaveCount(0);
+  await expect(historyPanel(page)).toBeVisible();
+});
+
+test("Back to chats and the AI Support item return to the chats view", async ({
+  page,
+}) => {
+  await mockChatBackend(page);
+  await signIn(page);
+
+  await logoToggle(page).click();
+  await page.getByRole("button", { name: "Back to chats" }).click();
+  await expect(mainNav(page)).toHaveCount(0);
+  await expect(historyPanel(page)).toBeVisible();
+
+  await logoToggle(page).click();
+  await mainNav(page).getByRole("button", { name: "AI Support" }).click();
+  await expect(mainNav(page)).toHaveCount(0);
+  await expect(historyPanel(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/ai-support$/);
+});
+
+test("Home in the modules view opens the dashboard", async ({ page }) => {
+  await mockChatBackend(page);
+  await signIn(page);
+
+  await logoToggle(page).click();
+  await mainNav(page).getByRole("link", { name: "Home" }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  // Other employee pages keep the app shell.
+  await expect(page.getByRole("banner")).toHaveCount(1);
+});
+
+test("Hide sidebar collapses the sidebar and Show sidebar brings it back", async ({
+  page,
+}) => {
+  await mockChatBackend(page);
+  await signIn(page);
+
+  await expect(page.getByRole("button", { name: "Show sidebar" })).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await expect(historyPanel(page)).toHaveCount(0);
+  await expect(logoToggle(page)).toHaveCount(0);
+  await expect(emptyHeading(page)).toBeVisible();
+
+  await page.getByRole("button", { name: "Show sidebar" }).click();
+  await expect(historyPanel(page)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show sidebar" })).toHaveCount(
+    0,
+  );
+});
+
+test("the sidebar profile menu shows the user and signs out in both views", async ({
+  page,
+}) => {
+  await mockChatBackend(page);
+  await signIn(page);
+
+  const profile = page.getByRole("button", { name: "Open profile menu" });
+  await expect(profile).toContainText("Alex Morgan");
+  await expect(profile).toContainText("alex@contoso.com");
+  await expect(page.getByText("Need urgent help? ext. 4357")).toBeVisible();
+
+  await logoToggle(page).click();
+  await expect(profile).toBeVisible();
+  await expect(page.getByText("Need urgent help? ext. 4357")).toBeVisible();
+  await profile.click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+});
+
+test.describe("mobile sidebar drawer views", () => {
+  test.use({ viewport: { width: 600, height: 900 } });
+
+  test("the drawer toggles to the modules view and the top bar starts a new chat", async ({
+    page,
+  }) => {
+    await mockChatBackend(page);
+    await signIn(page);
+    await page.waitForLoadState("networkidle");
+
+    // Slim top bar instead of a desktop sidebar.
+    await expect(page.getByRole("banner")).toHaveCount(0);
+    await expect(logoToggle(page)).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Open sidebar" }).click();
+    const drawer = page.getByRole("dialog", { name: "Conversation history" });
+    await expect(drawer).toBeVisible();
+    await drawer
+      .getByRole("button", { name: "Switch between chats and modules" })
+      .click();
+    await expect(
+      drawer.getByRole("navigation", { name: "Main" }),
+    ).toBeVisible();
+    await drawer.getByRole("link", { name: "Home" }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+
+    await page.goto("/ai-support");
+    await page.waitForLoadState("networkidle");
+    // The top-bar New chat icon button works without opening the drawer.
+    await page.getByRole("button", { name: "New chat", exact: true }).click();
+    await expect(emptyHeading(page)).toBeVisible();
+  });
+});
+
+test("employee pages show the four main nav links and Home opens the dashboard", async ({
+  page,
+}) => {
+  await mockChatBackend(page);
+  await signIn(page);
+  await page.goto("/tickets");
+
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await expect(nav.getByRole("link")).toHaveText([
+    "Home",
+    "AI Support",
+    "Create Ticket",
+    "My Tickets",
+  ]);
+  await nav.getByRole("link", { name: "Home" }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
 });

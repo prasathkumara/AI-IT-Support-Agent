@@ -1,4 +1,4 @@
-// End-to-end tests for real authentication and role-based access.
+﻿// End-to-end tests for real authentication and role-based access.
 //
 // New concept: network mocking. Instead of needing a running FastAPI backend,
 // each test uses `page.route(...)` to intercept every request the browser makes
@@ -39,7 +39,7 @@ const ADMIN = {
 };
 type TestUser = typeof EMPLOYEE | typeof ADMIN;
 
-const EMPLOYEE_NAV = ["AI Support", "Create Ticket", "My Tickets"];
+const EMPLOYEE_NAV = ["Home", "AI Support", "Create Ticket", "My Tickets"];
 const ADMIN_NAV = ["Overview", "All Tickets", "Knowledge Base"];
 
 const TICKET = {
@@ -77,6 +77,7 @@ const DEFAULTS: Record<string, Reply> = {
   "GET /tickets": { status: 200, body: [] },
   "GET /tickets/all": { status: 200, body: [] },
   "GET /conversations": { status: 200, body: [] },
+  "GET /conversations/history": { status: 200, body: [] },
   "GET /knowledge": { status: 200, body: [] },
 };
 
@@ -353,7 +354,8 @@ test.describe("register screen", () => {
     await submit(page).click();
 
     await expect(page.getByText(/Account created/)).toBeVisible();
-    await expect(page).toHaveURL(/\/login$/, { timeout: 3_000 });
+    // 1.5 s redirect delay plus a possible cold `next dev` compile of /login.
+    await expect(page).toHaveURL(/\/login$/, { timeout: 10_000 });
 
     const [call] = callsTo(calls, "POST", "/auth/register");
     expect(call.body).toEqual({
@@ -493,7 +495,7 @@ test.describe("login screen", () => {
     expect(callsTo(calls, "POST", "/auth/login")).toHaveLength(0);
   });
 
-  test("success saves token and profile in localStorage and sends an employee to /dashboard", async ({
+  test("success saves token and profile in localStorage and sends an employee to /ai-support", async ({
     page,
   }) => {
     const calls = await mockBackend(page, {
@@ -508,7 +510,7 @@ test.describe("login screen", () => {
     await page.getByLabel("Password").fill("Passw0rdOK");
     await submit(page).click();
 
-    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page).toHaveURL(/\/ai-support$/);
     expect(await readSession(page)).toEqual({
       token: "tok-emp",
       user: EMPLOYEE,
@@ -607,7 +609,13 @@ test.describe("session", () => {
     await page.getByLabel("Work email").fill("alex@contoso.com");
     await page.getByLabel("Password").fill("Passw0rdOK");
     await page.getByRole("button", { name: /^Sign in/ }).click();
-    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page).toHaveURL(/\/ai-support$/);
+    // The chat sidebar loads the history as soon as the page opens.
+    await expect
+      .poll(() => callsTo(calls, "GET", "/conversations/history").length)
+      .toBeGreaterThan(0);
+    // A normal AppShell page (direct navigation) also sends the token.
+    await page.goto("/tickets");
     await expect
       .poll(() => callsTo(calls, "GET", "/tickets").length)
       .toBeGreaterThan(0);
@@ -615,7 +623,10 @@ test.describe("session", () => {
     expect(
       callsTo(calls, "POST", "/auth/login")[0].headers["authorization"],
     ).toBeUndefined();
-    for (const call of callsTo(calls, "GET", "/tickets")) {
+    for (const call of [
+      ...callsTo(calls, "GET", "/conversations/history"),
+      ...callsTo(calls, "GET", "/tickets"),
+    ]) {
       expect(call.headers["authorization"]).toBe("Bearer tok-emp");
     }
   });
@@ -750,7 +761,7 @@ test.describe("session", () => {
 // ---------------------------------------------------------------------------
 
 test.describe("app shell", () => {
-  test("an employee sees exactly three employee links and no admin link", async ({
+  test("an employee sees exactly four employee links and no admin link", async ({
     page,
   }) => {
     await seedSession(page, EMPLOYEE);
@@ -760,7 +771,7 @@ test.describe("app shell", () => {
     await page.goto("/dashboard");
 
     const links = mainNav(page).getByRole("link");
-    await expect(links).toHaveCount(3);
+    await expect(links).toHaveCount(4);
     await expect(links).toHaveText(EMPLOYEE_NAV);
     await expect(page.locator('a[href^="/admin"]')).toHaveCount(0);
   });
@@ -812,6 +823,7 @@ test.describe("app shell", () => {
     await mockBackend(page);
     for (const path of [
       "/dashboard",
+      "/ai-support",
       "/tickets",
       "/admin",
       "/admin/knowledge",
@@ -821,7 +833,7 @@ test.describe("app shell", () => {
     }
   });
 
-  test("an employee opening an admin route is redirected to /dashboard", async ({
+  test("an employee opening an admin route is redirected to /ai-support", async ({
     page,
   }) => {
     await seedSession(page, EMPLOYEE);
@@ -830,7 +842,7 @@ test.describe("app shell", () => {
     });
     await page.goto("/admin/knowledge");
 
-    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page).toHaveURL(/\/ai-support$/);
     await expect(
       page.getByRole("heading", { name: /Knowledge Base/ }),
     ).toHaveCount(0);
@@ -846,6 +858,55 @@ test.describe("app shell", () => {
     await expect(page).toHaveURL(/\/admin$/);
   });
 
+  test("an admin opening the chat page is redirected to /admin", async ({
+    page,
+  }) => {
+    await seedSession(page, ADMIN);
+    await mockBackend(page, { "GET /auth/me": { status: 200, body: ADMIN } });
+    await page.goto("/ai-support");
+
+    await expect(page).toHaveURL(/\/admin$/);
+  });
+
+  test("the employee chat page has no header or main nav until the logo is clicked", async ({
+    page,
+  }) => {
+    await seedSession(page, EMPLOYEE);
+    await mockBackend(page, {
+      "GET /auth/me": { status: 200, body: EMPLOYEE },
+    });
+    await page.goto("/ai-support");
+
+    await expect(
+      page.getByRole("heading", { name: "How can I help you today?" }),
+    ).toBeVisible();
+    await expect(banner(page)).toHaveCount(0);
+    await expect(mainNav(page)).toHaveCount(0);
+
+    await page
+      .getByRole("button", { name: "Switch between chats and modules" })
+      .click();
+    await expect(mainNav(page).getByRole("listitem")).toHaveText(EMPLOYEE_NAV);
+    await expect(
+      mainNav(page).getByRole("link", { name: "Home" }),
+    ).toHaveAttribute("href", "/dashboard");
+  });
+
+  test("signing out from the chat sidebar profile menu clears the session and goes to login", async ({
+    page,
+  }) => {
+    await seedSession(page, EMPLOYEE);
+    await mockBackend(page, {
+      "GET /auth/me": { status: 200, body: EMPLOYEE },
+    });
+    await page.goto("/ai-support");
+    await expect(page.getByText("Alex Morgan").first()).toBeVisible();
+    await page.getByRole("button", { name: "Open profile menu" }).click();
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
+
+    await expect(page).toHaveURL(/\/login$/);
+    expect(await readSession(page)).toBeNull();
+  });
   test("an employee sees no admin controls on their ticket list", async ({
     page,
   }) => {

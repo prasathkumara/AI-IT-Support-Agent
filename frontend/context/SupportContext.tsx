@@ -41,7 +41,7 @@ import type { ActivityItem, AuthUser, Ticket, TicketDraft, TicketStatus, UserRol
 
 /** Where each role lands after signing in. */
 export function homePathFor(role: UserRole): string {
-  return role === "admin" ? "/admin" : "/dashboard";
+  return role === "admin" ? "/admin" : "/ai-support";
 }
 
 // New concept: a union type. `AuthStatus` can only be one of these three

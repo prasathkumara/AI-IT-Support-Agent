@@ -1,81 +1,27 @@
-"use client";
+﻿"use client";
 
-// /ai-support — the chatbot and troubleshooting page.
+// /ai-support â€” the chatbot and troubleshooting page.
 //
 // Query parameters start a conversation automatically:
-//   ?topic=vpn   → sends that topic's starter question (from dashboard cards)
-//   ?q=...       → sends the text as typed (from the header search box)
+//   ?topic=vpn   â†’ sends that topic's starter question (from dashboard cards)
+//   ?q=...       â†’ sends the text as typed (from the header search box)
 // After the question is sent the URL is cleaned up so a refresh doesn't resend it.
-import { Headset, History, Lightbulb, X } from "lucide-react";
-import Link from "next/link";
+import { Menu, PanelLeftOpen, SquarePen } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 
 import { ChatWindow } from "@/components/chat/ChatWindow";
-import { HistoryPanel } from "@/components/chat/HistoryPanel";
-import { topicIcons } from "@/components/illustrations/TopicIcons";
-import { PageHeading } from "@/components/ui/PageHeading";
+import { ChatSidebar } from "@/components/chat/ChatSidebar";
 import { Spinner } from "@/components/ui/Spinner";
 import { useSupport } from "@/context/SupportContext";
 import { troubleshootingScenarios } from "@/data/mock-ai-responses";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useSupportChat } from "@/hooks/useSupportChat";
 import { findScenario } from "@/lib/mock-ai";
 import type { TopicId } from "@/types";
 
 function isTopicId(value: string | null): value is TopicId {
   return troubleshootingScenarios.some((s) => s.id === value);
-}
-
-function TopicsPanel() {
-  return (
-    <aside className="hidden w-72 shrink-0 space-y-4 xl:block">
-      <section className="card p-4" aria-labelledby="ai-topics-heading">
-        <h2 id="ai-topics-heading" className="text-sm font-semibold text-ink">
-          Common topics
-        </h2>
-        <ul className="mt-3 space-y-1">
-          {troubleshootingScenarios.map((topic) => {
-            const Icon = topicIcons[topic.id];
-            return (
-              <li key={topic.id}>
-                <Link
-                  href={`/ai-support?topic=${topic.id}`}
-                  scroll={false}
-                  className="flex items-center gap-3 rounded-xl p-2 transition-colors hover:bg-brand-50"
-                >
-                  <Icon className="h-9 w-9" />
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium text-ink">{topic.label}</span>
-                    <span className="block truncate text-xs text-ink-muted">{topic.summary}</span>
-                  </span>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
-
-      <section className="card p-4">
-        <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
-          <Lightbulb className="h-4 w-4 text-amber-500" aria-hidden="true" />
-          Tips for faster help
-        </h2>
-        <ul className="mt-2 list-disc space-y-1.5 pl-5 text-xs leading-relaxed text-ink-muted">
-          <li>Mention the app or device that&apos;s affected.</li>
-          <li>Include any error message you see.</li>
-          <li>Say what you&apos;ve already tried.</li>
-        </ul>
-      </section>
-
-      <section className="rounded-2xl bg-gradient-to-br from-brand-600 to-brand-500 p-4 text-white">
-        <Headset className="h-5 w-5" aria-hidden="true" />
-        <p className="mt-2 text-sm font-semibold">Prefer a human?</p>
-        <p className="mt-1 text-xs leading-relaxed text-white/85">
-          If the AI can&apos;t fix it, answer &ldquo;No, still an issue&rdquo; and we&apos;ll draft a ticket for the IT team.
-        </p>
-      </section>
-    </aside>
-  );
 }
 
 function AISupportContent() {
@@ -99,19 +45,22 @@ function AISupportContent() {
   const [refreshCounter, setRefreshCounter] = useState(0);
   const [openError, setOpenError] = useState<string | null>(null);
 
-  // Mobile (<1024px) history drawer, same pattern as Sidebar's mobile drawer.
-  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
+  // Desktop (>=1024px): sidebar is a fixed column. Below that it is a drawer
+  // mounted only while open, so just one HistoryPanel exists at any width.
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  // Desktop only: "Hide sidebar" collapses the column completely. Not persisted.
+  const [sidebarOpen, setSidebarOpen] = useState(true);
 
   // Let Escape close the drawer (only listens while it is open).
   useEffect(() => {
-    if (!mobileHistoryOpen) return;
+    if (!drawerOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMobileHistoryOpen(false);
+      if (e.key === "Escape") setDrawerOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [mobileHistoryOpen]);
-
+  }, [drawerOpen]);
   async function handleSelect(id: string) {
     const result = await chat.openConversation(id);
     if (result.ok) {
@@ -140,76 +89,98 @@ function AISupportContent() {
 
   if (!user) return null;
 
+  const sidebarProps = {
+    activeConversationId: chat.activeConversationId,
+    disabled: chat.isTyping || chat.isCreatingTicket,
+    refreshToken: chat.replyCount + refreshCounter,
+    openError,
+  };
+
+  // The page is exactly one viewport tall (h-dvh) and never scrolls itself;
+  // only the message list inside ChatWindow scrolls.
   return (
-    <div className="mx-auto flex max-w-7xl gap-6">
-      <div className="min-w-0 flex-1 space-y-5">
-        <div className="flex items-start justify-between gap-3">
-          <PageHeading title="AI Support" subtitle="Ask anything about your IT issue. We'll help you find a solution." />
+    <div className="flex h-dvh overflow-hidden bg-white">
+      {isDesktop && sidebarOpen && (
+        <aside className="w-64 shrink-0 border-r border-slate-200 xl:w-72">
+          <ChatSidebar
+            {...sidebarProps}
+            onSelect={(id) => void handleSelect(id)}
+            onNewChat={chatWithHistory.newChat}
+            onHide={() => setSidebarOpen(false)}
+          />
+        </aside>
+      )}
+
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        {/* Desktop, sidebar hidden: small button to bring it back */}
+        {isDesktop && !sidebarOpen && (
           <button
             type="button"
-            onClick={() => setMobileHistoryOpen(true)}
-            className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-ink hover:bg-brand-50 lg:hidden"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Show sidebar"
+            title="Show sidebar"
+            className="absolute left-3 top-3 z-10 rounded-lg p-2 text-ink-muted transition-colors hover:bg-slate-100 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300"
           >
-            <History className="h-4 w-4" aria-hidden="true" />
-            History
+            <PanelLeftOpen className="h-5 w-5" aria-hidden="true" />
           </button>
-        </div>
-        <ChatWindow chat={chatWithHistory} userName={user.name} initialQuestion={initialQuestion} onInitialQuestionHandled={clearQuery} />
-      </div>
-      <aside className="card hidden max-h-[calc(100vh-10rem)] w-72 shrink-0 self-start overflow-hidden lg:block">
-        <HistoryPanel
-          activeConversationId={chat.activeConversationId}
-          disabled={chat.isTyping || chat.isCreatingTicket}
-          onSelect={(id) => void handleSelect(id)}
-          refreshToken={chat.replyCount + refreshCounter}
-          openError={openError}
-        />
-      </aside>
-      <TopicsPanel />
+        )}
 
-      {/* Mobile drawer: mounted only while open, so no second list request when closed. */}
-      {mobileHistoryOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden">
-          <div
-            className="absolute inset-0 bg-ink/30 backdrop-blur-[2px]"
-            onClick={() => setMobileHistoryOpen(false)}
-            data-testid="history-backdrop"
-          />
+        {/* Mobile: slim top bar */}
+        {!isDesktop && (
+          <div className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200 px-2">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Open sidebar"
+              className="rounded-lg p-2 text-ink-muted transition-colors hover:bg-slate-100 hover:text-ink"
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={chatWithHistory.newChat}
+              aria-label="New chat"
+              className="rounded-lg p-2 text-ink-muted transition-colors hover:bg-slate-100 hover:text-ink"
+            >
+              <SquarePen className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        <div className="min-h-0 flex-1">
+          <ChatWindow chat={chatWithHistory} userName={user.name} initialQuestion={initialQuestion} onInitialQuestionHandled={clearQuery} />
+        </div>
+      </div>
+
+      {!isDesktop && drawerOpen && (
+        <div className="fixed inset-0 z-40">
+          <div className="absolute inset-0 animate-fade-in-up bg-ink/30 backdrop-blur-[2px]" onClick={() => setDrawerOpen(false)} data-testid="history-backdrop" />
           <aside
             role="dialog"
             aria-modal="true"
             aria-label="Conversation history"
-            className="absolute inset-y-0 left-0 flex w-80 max-w-[85vw] flex-col bg-white shadow-xl"
+            className="absolute inset-y-0 left-0 w-72 max-w-[85vw] shadow-xl"
           >
-            <div className="flex justify-end px-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setMobileHistoryOpen(false)}
-                className="rounded-lg p-2 text-ink-muted hover:bg-slate-100"
-                aria-label="Close history"
-              >
-                <X className="h-5 w-5" aria-hidden="true" />
-              </button>
-            </div>
-            <div className="min-h-0 flex-1 overflow-hidden">
-              <HistoryPanel
-                activeConversationId={chat.activeConversationId}
-                disabled={chat.isTyping || chat.isCreatingTicket}
-                onSelect={(id) => {
-                  setMobileHistoryOpen(false);
-                  void handleSelect(id);
-                }}
-                refreshToken={chat.replyCount + refreshCounter}
-                openError={openError}
-              />
-            </div>
+            <ChatSidebar
+              {...sidebarProps}
+              onSelect={(id) => {
+                setDrawerOpen(false);
+                void handleSelect(id);
+              }}
+              onNewChat={() => {
+                setDrawerOpen(false);
+                chatWithHistory.newChat();
+              }}
+              onHide={() => setDrawerOpen(false)}
+              hideLabel="Close sidebar"
+              onNavigate={() => setDrawerOpen(false)}
+            />
           </aside>
         </div>
       )}
     </div>
   );
 }
-
 export default function AISupportPage() {
   // useSearchParams() must sit inside a Suspense boundary in the App Router.
   return (
@@ -224,3 +195,5 @@ export default function AISupportPage() {
     </Suspense>
   );
 }
+
+
