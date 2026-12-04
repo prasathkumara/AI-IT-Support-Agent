@@ -1,4 +1,4 @@
-﻿// End-to-end tests of the employee support journey:
+// End-to-end tests of the employee support journey:
 //   Login -> AI Support (the landing page) -> describe issue -> AI answer
 //   -> resolve OR escalate to a ticket -> dashboard counts update.
 // The dashboard is no longer in the navigation, so tests open it by URL.
@@ -15,6 +15,11 @@ import {
   type Request,
   type Route,
 } from "@playwright/test";
+
+// `next dev` compiles each route on its first visit. With several workers
+// hitting a fresh server, login -> chat -> dashboard can need more than the
+// default 30 s, so give every test here a longer budget (assertions unchanged).
+test.setTimeout(90_000);
 
 // ---------------------------------------------------------------------------
 // Test data
@@ -280,8 +285,9 @@ test("topic card escalates to a confirmed ticket that updates the dashboard", as
   await expect(stat(page, "Total tickets")).toHaveText("3");
   await expect(stat(page, "Open")).toHaveText("1");
 
-  // Clicking a popular topic opens AI Support and asks the question itself.
-  await page.getByRole("link", { name: /VPN Access/ }).click();
+  // The Home page no longer lists topics, so open AI Support with the VPN
+  // topic in the URL; the page asks the starter question itself.
+  await page.goto("/ai-support?topic=vpn");
   await expect(page).toHaveURL(/\/ai-support/, { timeout: 30_000 });
   await expect(
     page.getByText("My VPN is not connecting. How can I fix it?").first(),
